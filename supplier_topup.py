@@ -95,7 +95,7 @@ CREDIT_TOLERANCE = 0.001                              # a balance this much shor
 INVOICE_TOLERANCE = 1.0                               # invoice amount may be at most this much above what we asked
 DAILY_CAP = 100.0                                     # max USDT this module may withdraw per UTC day (all suppliers)
 SUPPLIER_DAILY_CAP = 60.0                             # default max per supplier per UTC day (override on admin site)
-_TG = {"TG_API_ID": "PASTE_API_ID", "TG_API_HASH": "PASTE_API_HASH", "TG_SESSION": "PASTE_STRING_SESSION"}
+_TG = {"TG_API_ID": "PASTE_API_ID", "TG_API_HASH": "PASTE_API_HASH", "TOPUP_TG_SESSION": "PASTE_STRING_SESSION"}
 CREDIT_TRIES, CREDIT_DELAY = 18, 10                   # wait up to ~3 min for the balance to show
 HASH_RETRIES, HASH_RETRY_DELAY = 3, 45                # re-send the hash (only on error/silence) up to 3 times
 STUCK_AFTER = 600                                     # seconds before a 'withdrawing' row with no Binance record is failed
@@ -335,18 +335,18 @@ def _start():
         if _client:
             return
         if any(_tg(k).startswith("PASTE_") for k in _TG):
-            raise TopupError("Telethon not configured (TG_API_ID / TG_API_HASH / TG_SESSION)")
+            raise TopupError("Telethon not configured (TG_API_ID / TG_API_HASH / TOPUP_TG_SESSION)")
         from telethon import TelegramClient
         from telethon.sessions import StringSession
         loop = asyncio.new_event_loop()
         threading.Thread(target=loop.run_forever, daemon=True, name="telethon").start()
 
         async def boot():
-            c = TelegramClient(StringSession(_tg("TG_SESSION")), int(_tg("TG_API_ID")), _tg("TG_API_HASH"),
+            c = TelegramClient(StringSession(_tg("TOPUP_TG_SESSION")), int(_tg("TG_API_ID")), _tg("TG_API_HASH"),
                                connection_retries=5, auto_reconnect=True)
             await c.connect()
             if not await c.is_user_authorized():
-                raise TopupError("Telethon session is not logged in. Run make_session.py again.")
+                raise TopupError("Telethon session is not logged in. Create a new string session for the top-up account and set TOPUP_TG_SESSION.")
             return c
         try:
             _client = asyncio.run_coroutine_threadsafe(boot(), loop).result(45)
@@ -1309,7 +1309,7 @@ def health(db):
         except Exception as e:
             add("Binance balance", False, str(e)[:150])
     tg_set = not any(_tg(k).startswith("PASTE_") for k in _TG)
-    add("Telegram session", tg_set, "" if tg_set else "TG_API_ID / TG_API_HASH / TG_SESSION not set")
+    add("Telegram session", tg_set, "" if tg_set else "TG_API_ID / TG_API_HASH / TOPUP_TG_SESSION not set")
     add("Owner alerts", bool(os.getenv("BOT_TOKEN") and (os.getenv("ALERT_CHAT_ID") or os.getenv("OWNER_ID"))),
         "BOT_TOKEN + OWNER_ID needed")
     add("Top-ups running", not is_paused(db), "PAUSED" if is_paused(db) else "")
