@@ -516,6 +516,7 @@ def main_keyboard(icons=True):
 
 
 START_EFFECT_ID = os.getenv("START_EFFECT_ID", "5044134455711629726")   # ❤️ hearts (🔥 5104841245755180586, 🎉 5046509860389126442, 👍 5107584321108051014)
+SHOP_EFFECT_ID = os.getenv("SHOP_EFFECT_ID", "5044134455711629726")     # effect when Products is opened ("" = off)
 START_BIG_EMOJI = os.getenv("START_BIG_EMOJI", "⚡")                      # shown big/animated before the welcome ("" = off)
 
 
@@ -1779,7 +1780,7 @@ def delivery_text(language: str, order, items) -> str:
               items="\n".join(f"<code>{esc(i)}</code>" for i in items), bal=money(bal))
 
 
-def payment_details(method: str) -> str:
+def payment_details(method: str, dep_id: str = None) -> str:
     if method.startswith("net:"):
         cfg = binance.network_config(method.split(":", 1)[1]) or {}
         memo = f"\nMemo / tag: <code>{esc(cfg.get('memo'))}</code>" if cfg.get("memo") else ""
@@ -1787,7 +1788,7 @@ def payment_details(method: str) -> str:
     if method == "bpay":
         return f"🟡 Binance Pay ID / UID:\n<code>{esc(binance.pay_id)}</code>\n\nBinance app → Pay → Send → Pay ID, then send the exact amount in USDT."
     net = f" ({esc(binance.deposit_network)})" if binance.deposit_network else ""
-    return f"💳 USDT{net} address:\n<code>{esc(binance.deposit_address)}</code>"
+    return f"💳 USDT{net} address:\n<code>{esc(binance.order_address(dep_id) if dep_id else binance.deposit_address)}</code>"
 
 
 def admin_ticket_markup(tid):
@@ -1940,6 +1941,16 @@ async def show_menu(update, context, key):
     clear_await(context)
     if key == "shop":
         text, markup = shop_view(uid, language)
+        if SHOP_EFFECT_ID:                  # effects only work on a NEW message, so Products opens as a new message
+            try:
+                await update.effective_message.reply_text(text, reply_markup=markup, parse_mode=HTML,
+                                                          disable_web_page_preview=True,
+                                                          message_effect_id=SHOP_EFFECT_ID)
+                if update.callback_query is None:
+                    return
+                return
+            except Exception:
+                log.info("shop effect not accepted, opening Products normally")
     elif key == "funds":
         text, markup = wallet_view(uid, language)
     elif key == "profile":
@@ -1996,7 +2007,7 @@ async def cb_lang(update, context, arg):
     db.set_user_language(q.from_user.id, arg, q.from_user.username)
     await q.answer()
     await edit(q, tt(arg, "lang_set"))
-    await show_home(q.message, q.from_user.id, arg)
+    await show_home(q.message, q.from_user.id, arg, effect=True)
 
 
 async def cb_setlang(update, context, arg):
@@ -2781,6 +2792,16 @@ async def create_deposit_flow(update, context, method: str, amount: float):
     uid = update.effective_user.id
     language = lang(uid)
     expires = datetime.now(timezone.utc) + timedelta(minutes=deposit_timeout())
+    try:                                    # max 3 open deposits per user (stops amount-slot flooding)
+        _c = db.conn()
+        _open = _c.execute("SELECT COUNT(*) n FROM deposits WHERE user_id=? AND status='pending' AND expires_at>?",
+                           (uid, datetime.now(timezone.utc).isoformat())).fetchone()["n"]
+        _c.close()
+    except Exception:
+        _open = 0
+    if _open >= 3:
+        await update.effective_message.reply_text("You already have 3 open deposits. Finish or wait for them to expire, then try again.")
+        return
     dep_id = db.create_deposit(uid, amount, method, expires)
     try:
         pay = await asyncio.to_thread(binance.create_order, dep_id, amount, f"{shop_name()} deposit {dep_id}", method)
@@ -2799,7 +2820,7 @@ async def create_deposit_flow(update, context, method: str, amount: float):
                          [Btn(tt(language, "cancel_dep"), callback_data=f"fx:{dep_id}", style="danger")]])
     await update.message.reply_text(
         tt(language, "dep_created", id=esc(dep_id), credit=money(amount), amount=pay.get("amount_text", money(amount)),
-           details=payment_details(method), minutes=deposit_timeout()),
+           details=payment_details(method, dep_id), minutes=deposit_timeout()),
         reply_markup=markup, parse_mode=HTML)
 
 

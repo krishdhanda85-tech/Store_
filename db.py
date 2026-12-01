@@ -213,8 +213,13 @@ class Database(GrowthMixin):
         if r: pid=r["id"]
         else:
             pid=c.execute("INSERT INTO products(name,price) VALUES(?,?)",(name,price)).lastrowid
+        before=c.execute("SELECT COUNT(*) n FROM stock WHERE product_id=? AND sold=0",(pid,)).fetchone()["n"]
         c.execute("INSERT INTO stock(product_id,link,added_by,added_at) VALUES(?,?,?,?)",(pid,link,added_by,datetime.now(timezone.utc).isoformat()))
         c.commit(); c.close()
+        try:
+            self.alert_new_stock(pid, 1, before)
+        except Exception:
+            pass
 
     def list_products(self):
         c=self.conn()

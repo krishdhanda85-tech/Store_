@@ -19,6 +19,7 @@ log = logging.getLogger("digital-shop")
 # ---- BSC on-chain ----
 RPC_URL = os.getenv("NODEREAL_RPC_URL", "").strip()
 DEPOSIT_ADDRESS = os.getenv("DEPOSIT_ADDRESS", "").strip()
+DEPOSIT_ADDRESSES = os.getenv("DEPOSIT_ADDRESSES", "").strip()   # optional extra BEP20 addresses, comma separated (2-4 total recommended)
 USDT_CONTRACT_ADDRESS = os.getenv("USDT_CONTRACT_ADDRESS", "").strip()
 DEPOSIT_NETWORK = os.getenv("DEPOSIT_NETWORK", "BNB Smart Chain (BEP20)").strip()
 TOKEN_DECIMALS = int(os.getenv("USDT_DECIMALS", "18"))
@@ -63,6 +64,8 @@ def ensure_schema(db_path=None):
         c.execute("ALTER TABLE crypto_payments ADD COLUMN method TEXT DEFAULT 'bsc'")
     if "submitted_txid" not in cols:
         c.execute("ALTER TABLE crypto_payments ADD COLUMN submitted_txid TEXT")
+    if "address" not in cols:      # the deposit address this order was given
+        c.execute("ALTER TABLE crypto_payments ADD COLUMN address TEXT")
     c.commit(); c.close()
 
 def get_payment_info(order_id, db_path=None):
@@ -90,6 +93,11 @@ class BinancePayClient:
         self.deposit_network = (cfg.get("network") or DEPOSIT_NETWORK) if cfg else DEPOSIT_NETWORK
         self.rpc_url = RPC_URL
         self.contract = USDT_CONTRACT_ADDRESS
+        pool = [self.deposit_address] + ([a.strip() for a in DEPOSIT_ADDRESSES.split(",")] if not cfg else [])
+        self.address_pool = []
+        for a in pool:                     # keep valid, unique addresses only
+            if a and a.startswith("0x") and len(a) == 42 and a.lower() not in [x.lower() for x in self.address_pool]:
+                self.address_pool.append(a)
         ensure_schema(self.db_path)
 
     # ---------- what this shop has configured ----------
@@ -170,13 +178,39 @@ class BinancePayClient:
             c.execute("BEGIN IMMEDIATE")
             old = c.execute("SELECT payable,method,txid FROM crypto_payments WHERE order_id=?", (order_id,)).fetchone()
             if old:
-                if Decimal(str(old["payable"])) != payable_d or (old["method"] or "bsc") != method:
+                diff = Decimal(str(old["payable"])) - payable_d
+                if diff < 0 or diff > Decimal("0.6001") or (old["method"] or "bsc") != method:
                     raise ValueError("This order ID is already bound to a different payment. Create a new order ID.")
                 # Idempotent retry: retain original creation time, submitted hash and paid state.
                 c.commit()
                 return float(old["payable"])
-            c.execute("INSERT INTO crypto_payments(order_id,payable,created_ms,txid,method,submitted_txid) VALUES(?,?,?,NULL,?,NULL)",
-                      (order_id, payable, int(time.time() * 1000), method))
+            # (address, amount) must be unique among OPEN orders, so nobody can submit another customer's
+            # transaction hash. Each order gets a random address from the pool at the exact amount; only when
+            # every address is already taken at that amount does it move up by 0.01 (never random decimals).
+            now_ms = int(time.time() * 1000)
+            import random
+            pool = list(self.address_pool) if method == "bsc" and self.address_pool else [None]
+            random.SystemRandom().shuffle(pool)
+            chosen = None
+            for k in range(60):
+                cand = payable_d + Decimal("0.01") * k
+                for addr in pool:
+                    busy = c.execute(
+                        "SELECT 1 FROM crypto_payments WHERE txid IS NULL AND COALESCE(method,'bsc')=? AND created_ms>? "
+                        "AND order_id<>? AND LOWER(COALESCE(address,?))=LOWER(?) AND ROUND(payable,2)=?",
+                        (method, now_ms - 24 * 3600 * 1000, order_id, self.deposit_address,
+                         addr or self.deposit_address, float(cand))).fetchone()
+                    if not busy:
+                        chosen = (addr, cand)
+                        break
+                if chosen:
+                    break
+            if not chosen:
+                raise ValueError("Too many open deposits right now. Please try again in a few minutes.")
+            addr, payable_d = chosen
+            payable = float(payable_d)
+            c.execute("INSERT INTO crypto_payments(order_id,payable,created_ms,txid,method,submitted_txid,address) VALUES(?,?,?,NULL,?,NULL,?)",
+                      (order_id, payable, now_ms, method, addr))
             c.commit()
             return payable
         except Exception:
@@ -184,6 +218,12 @@ class BinancePayClient:
             raise
         finally:
             c.close()
+
+    def order_address(self, order_id):
+        """The BEP20 address this order must be paid to (falls back to the main address for old orders)."""
+        row = get_payment_info(order_id, self.db_path)
+        a = (row["address"] if row is not None and "address" in row.keys() else None) or self.deposit_address
+        return a
 
     def submit_tx_hash(self, order_id, tx_hash):
         """Attach one user-provided transaction hash; reject reused hashes and malformed input."""
@@ -264,6 +304,8 @@ class BinancePayClient:
             where = ["Send EXACTLY {text} USDT on BNB Smart Chain (BEP20):", f"USDT address: {self.deposit_address}"]
             method = "bsc"
         payable = self._reserve(merchant_trade_no, float(amount), method)
+        if method == "bsc":
+            where[1] = f"USDT address: {self.order_address(merchant_trade_no)}"
         text = f"{payable:.{DECIMALS}f}"
         tail = "After paying, submit the transaction hash (TXN). Payment is verified automatically after confirmations." if (method == "bsc" or method.startswith("net:")) else "After paying, send your Binance Order ID with the Submit Order ID button (or press Check Payment)."
         details = "\n".join([where[0].format(text=text), where[1], "", tail])
@@ -424,7 +466,7 @@ class BinancePayClient:
             return "PENDING"
 
         payable = Decimal(str(row["payable"]))
-        deposit_to = self.deposit_address.lower()
+        deposit_to = str(self.order_address(order_id)).lower()
         token = self.contract.lower()
         found = False
         for item in receipt.get("logs", []):
