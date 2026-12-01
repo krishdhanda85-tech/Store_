@@ -18,8 +18,13 @@ log = logging.getLogger("digital-shop")
 
 # ---- BSC on-chain ----
 RPC_URL = os.getenv("NODEREAL_RPC_URL", "").strip()
-DEPOSIT_ADDRESS = os.getenv("DEPOSIT_ADDRESS", "").strip()
-DEPOSIT_ADDRESSES = os.getenv("DEPOSIT_ADDRESSES", "").strip()   # optional extra BEP20 addresses, comma separated (2-4 total recommended)
+import re as _re
+_raw_main = os.getenv("DEPOSIT_ADDRESS", "").strip()
+_raw_extra = os.getenv("DEPOSIT_ADDRESSES", "").strip()          # optional extra BEP20 addresses, comma separated (2-4 total recommended)
+# Forgiving: several addresses may be written (comma / space / new line) in either variable - the first one is the main address.
+_all_addr = [a for a in _re.split(r"[,\s;]+", _raw_main + "," + _raw_extra) if a]
+DEPOSIT_ADDRESS = _all_addr[0] if _all_addr else ""
+DEPOSIT_ADDRESSES = ",".join(_all_addr[1:])
 USDT_CONTRACT_ADDRESS = os.getenv("USDT_CONTRACT_ADDRESS", "").strip()
 DEPOSIT_NETWORK = os.getenv("DEPOSIT_NETWORK", "BNB Smart Chain (BEP20)").strip()
 TOKEN_DECIMALS = int(os.getenv("USDT_DECIMALS", "18"))
