@@ -234,6 +234,10 @@ class Database(GrowthMixin):
         now=datetime.now(timezone.utc).isoformat()
         norm=lambda t: re.sub(r"\s+", " ", t or "").strip().casefold()
         c=self.conn()
+        try:
+            before=c.execute("SELECT COUNT(*) n FROM stock WHERE product_id=? AND sold=0",(pid,)).fetchone()["n"]
+        except Exception:
+            before=0
         # account/profile lines (they contain an e-mail) are never added twice: not if the same line is already in
         # stock (sold or not), and not twice in the same paste -> one profile can never be sold to two customers
         have={norm(r["link"]) for r in c.execute("SELECT link FROM stock WHERE link LIKE '%@%'")}
@@ -246,7 +250,13 @@ class Database(GrowthMixin):
                 have.add(k)
             c.execute("INSERT INTO stock(product_id,link,added_by,added_at) VALUES(?,?,?,?)",(pid,line,added_by,now))
             added+=1
-        c.commit(); c.close(); return added
+        c.commit(); c.close()
+        if added:
+            try:
+                self.alert_new_stock(pid, added, before)
+            except Exception:
+                pass                       # alert problems never block adding stock
+        return added
 
     def delete_stock_item(self, pid, sid):
         """Remove one UNSOLD stock line. Sold lines are never touched."""
@@ -758,10 +768,93 @@ class Database(GrowthMixin):
         fields={k:v for k,v in fields.items() if k in self.PRODUCT_FIELDS}
         if not fields:
             return False
+        old_price=None
+        if "price" in fields:
+            try:
+                c0=self.conn()
+                r0=c0.execute("SELECT price FROM products WHERE id=?", (pid,)).fetchone()
+                c0.close()
+                old_price=float(r0["price"]) if r0 and r0["price"] is not None else None
+            except Exception:
+                old_price=None
         sets=", ".join(f"{k}=?" for k in fields)
         c=self.conn()
         cur=c.execute(f"UPDATE products SET {sets} WHERE id=?", (*fields.values(), pid))
-        c.commit(); c.close(); return cur.rowcount == 1
+        c.commit(); c.close()
+        ok = cur.rowcount == 1
+        if ok and old_price is not None:
+            try:
+                self.alert_price_drop(pid, old_price, float(fields["price"]))
+            except Exception:
+                pass                       # an alert problem must never break a price edit
+        return ok
+
+    # ------------------------------------------------------------ price-drop / new-stock alerts (sent to all users)
+    def _alert_cooldown_ok(self, key, hours):
+        """True (and remembers the time) when this alert was not sent in the last `hours` hours."""
+        import time as _t
+        try:
+            last=float(self.get_setting(key, "0") or 0)
+        except (TypeError, ValueError):
+            last=0
+        if _t.time()-last < hours*3600:
+            return False
+        self.set_setting(key, str(_t.time()))
+        return True
+
+    def _queue_alert(self, pid, text, btn_label, label):
+        """Put one message (with a green Buy button for product pid) in the outbox for every user."""
+        ids=self.audience_ids("all")
+        if not ids:
+            return 0
+        now=self._now()
+        c=self.conn()
+        for col, typ in (("product_id","INTEGER"),("promo_code","TEXT"),("lang","TEXT"),("btn_label","TEXT")):
+            try: c.execute(f"ALTER TABLE outbox ADD COLUMN {col} {typ}")
+            except Exception: pass
+        c.executemany("INSERT INTO outbox(user_id,text,created_at,product_id,btn_label) VALUES(?,?,?,?,?)",
+                      [(i,text,now,pid,btn_label) for i in ids])
+        c.execute("INSERT INTO broadcasts(text,audience,n,created_at) VALUES(?,?,?,?)", (label,"all",len(ids),now))
+        c.commit(); c.close()
+        return len(ids)
+
+    @staticmethod
+    def _h(t):
+        return str(t or "").replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
+
+    def alert_price_drop(self, pid, old, new):
+        if str(self.get_setting("alert_pricedrop", "1")) != "1":
+            return 0
+        if new >= old - 0.005 or new <= 0:
+            return 0
+        c=self.conn()
+        p=c.execute("SELECT name,active FROM products WHERE id=?", (pid,)).fetchone()
+        c.close()
+        if not p or not p["active"]:
+            return 0
+        if not self._alert_cooldown_ok(f"alert_pd_{pid}", 6):     # same product: max one price alert per 6 hours
+            return 0
+        name=self._h(p["name"])
+        text=(f"📉 <b>Price Drop!</b>\n\n<b>{name}</b>\n\n"
+              f"💰 Was: <s>${old:.2f} USDT</s>\n✅ Now: <b>${new:.2f} USDT</b>\n\n"
+              f"<i>Just limited time offer — buy now!</i>")
+        return self._queue_alert(pid, text, f"🛒 Buy {p['name']}"[:60], f"Price drop: {p['name']}")
+
+    def alert_new_stock(self, pid, added, before):
+        if added<=0 or str(self.get_setting("alert_newstock", "1")) != "1":
+            return 0
+        c=self.conn()
+        p=c.execute("SELECT name,price,kind,active FROM products WHERE id=?", (pid,)).fetchone()
+        c.close()
+        if not p or not p["active"]:
+            return 0
+        if not self._alert_cooldown_ok(f"alert_ns_{pid}", 1 if before<=0 else 6):
+            return 0
+        name=self._h(p["name"])
+        head="🔔 <b>Back in Stock!</b>" if before<=0 else "🆕 <b>New Stock Alert!</b>"
+        text=(f"{head}\n\n<b>{name}</b>\n\n💰 Price: <b>${float(p['price'] or 0):.2f} USDT</b>\n"
+              f"📦 Available: <b>{before+added}</b>\n\n<i>Limited stock — grab it before it sells out!</i>")
+        return self._queue_alert(pid, text, f"🛒 Buy {p['name']}"[:60], f"New stock: {p['name']}")
 
     def set_product_info(self, pid, field, value):
         if field not in ("description", "delivery", "warranty"):

@@ -515,10 +515,21 @@ def main_keyboard(icons=True):
                                input_field_placeholder="Choose a menu button…")
 
 
-async def show_home(message, uid, language):
+START_EFFECT_ID = os.getenv("START_EFFECT_ID", "5044134455711629726")   # ❤️ hearts (🔥 5104841245755180586, 🎉 5046509860389126442, 👍 5107584321108051014)
+START_BIG_EMOJI = os.getenv("START_BIG_EMOJI", "⚡")                      # shown big/animated before the welcome ("" = off)
+
+
+async def show_home(message, uid, language, effect=False):
     """Send the main menu. Without the bottom keyboard, old keyboards are cleared with a message that is deleted at once."""
     if BOTTOM_MENU:
         try:
+            if effect and START_EFFECT_ID:
+                try:
+                    await message.reply_text(welcome_text(language), reply_markup=main_keyboard(), parse_mode=HTML,
+                                             message_effect_id=START_EFFECT_ID)
+                    return
+                except Exception:
+                    log.info("message effect not accepted, sending the welcome without it")
             await message.reply_text(welcome_text(language), reply_markup=main_keyboard(), parse_mode=HTML)
         except Exception:      # Telegram refused the premium icons -> send the menu without them
             log.exception("bottom menu with premium icons failed, retrying plain")
@@ -531,6 +542,12 @@ async def show_home(message, uid, language):
         except Exception:
             pass
     text, markup = home_view(uid, language)
+    if effect and START_EFFECT_ID:
+        try:
+            await message.reply_text(text, reply_markup=markup, parse_mode=HTML, message_effect_id=START_EFFECT_ID)
+            return
+        except Exception:
+            log.info("message effect not accepted, sending the home screen without it")
     await message.reply_text(text, reply_markup=markup, parse_mode=HTML)
 
 
@@ -1885,7 +1902,12 @@ async def send_start_screen(message, user, context):
     if not language:
         await message.reply_text(tt("en", "welcome", shop=esc(shop_name())), reply_markup=kb_lang(), parse_mode=HTML)
         return
-    await show_home(message, user.id, language)
+    if START_BIG_EMOJI:                      # lone emoji = big animated emoji in Telegram
+        try:
+            await message.reply_text(START_BIG_EMOJI)
+        except Exception:
+            pass
+    await show_home(message, user.id, language, effect=True)
 
 
 # ---------------------------------------------------------------- commands + menu buttons
@@ -3199,7 +3221,8 @@ async def outbox_job(context: ContextTypes.DEFAULT_TYPE):
             if pcode:
                 rows.append([Btn(_t("btn_claim", lg), callback_data=f"pmx:{pcode}", style="primary")])
             if pid:
-                rows.append([Btn(_t("btn_buy", lg), callback_data=f"prod:{pid}", style="success")])
+                blabel = (m["btn_label"] if "btn_label" in ks else None) or _t("btn_buy", lg)
+                rows.append([Btn(blabel, callback_data=f"prod:{pid}", style="success")])
             tk_id = m["ticket_id"] if "ticket_id" in ks else None
             tk_rate = m["ticket_rate"] if "ticket_rate" in ks else None
             if tk_id:
