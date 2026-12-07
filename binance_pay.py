@@ -55,8 +55,10 @@ def public_url():
     return url.rstrip("/")
 
 def _connect(db_path):
-    c = sqlite3.connect(db_path, timeout=15)
+    c = sqlite3.connect(db_path, timeout=30)
     c.row_factory = sqlite3.Row
+    c.execute("PRAGMA busy_timeout=30000")
+    c.execute("PRAGMA journal_mode=WAL")
     return c
 
 def ensure_schema(db_path=None):

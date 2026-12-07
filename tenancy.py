@@ -68,9 +68,10 @@ def _now():
 
 # ------------------------------------------------------------------ master database
 def _m():
-    c = sqlite3.connect(MASTER_PATH, timeout=15)
+    c = sqlite3.connect(MASTER_PATH, timeout=30)
     c.row_factory = sqlite3.Row
-    c.execute("PRAGMA busy_timeout=15000")
+    c.execute("PRAGMA busy_timeout=30000")
+    c.execute("PRAGMA journal_mode=WAL")
     return c
 
 

@@ -29,8 +29,11 @@ class Database(GrowthMixin):
         self.path = path
 
     def conn(self):
-        c = sqlite3.connect(self.path)
+        c = sqlite3.connect(self.path, timeout=30)
         c.row_factory = sqlite3.Row
+        c.execute("PRAGMA busy_timeout=30000")
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA synchronous=NORMAL")
         return c
 
     def init(self):

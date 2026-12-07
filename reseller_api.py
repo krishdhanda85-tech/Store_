@@ -33,9 +33,10 @@ OOS_MTO = os.getenv("OOS_MTO", "1") != "0"
 
 def connect():
     """Database of the shop that is handling this call (each seller has their own)."""
-    c = sqlite3.connect(tenancy.cur().db_path, timeout=15)
+    c = sqlite3.connect(tenancy.cur().db_path, timeout=30)
     c.row_factory = sqlite3.Row
-    c.execute("PRAGMA busy_timeout=15000")
+    c.execute("PRAGMA busy_timeout=30000")
+    c.execute("PRAGMA journal_mode=WAL")
     return c
 
 
