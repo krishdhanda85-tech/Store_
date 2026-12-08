@@ -15,6 +15,7 @@ from telegram import (Update, InlineKeyboardButton as _Btn, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 from telegram.error import BadRequest, Forbidden, RetryAfter
 from telegram.ext import (
+    SimpleUpdateProcessor,
     Application, ApplicationHandlerStop, CommandHandler, CallbackQueryHandler, MessageHandler,
     ContextTypes, TypeHandler, filters
 )
@@ -27,6 +28,7 @@ import growth_bot
 import netflix_otp
 import orders_plus
 import provider
+import redis_workers
 import textedit
 import telethon_bot
 import reseller_api
@@ -3230,30 +3232,56 @@ async def expiry_job(context: ContextTypes.DEFAULT_TYPE):
             pass
 
 
-async def outbox_job(context: ContextTypes.DEFAULT_TYPE):
-    """Deliver messages queued by the admin site. Each message is claimed first, so it is sent only once."""
-    for m in db.outbox_claim():
+async def _outbox_send(bot, m):
+    """Send one queued message (m is a row or a dict)."""
+    ks = m.keys()
+    pid = m["product_id"] if "product_id" in ks else None
+    pcode = m["promo_code"] if "promo_code" in ks else None
+    lg = _pick_lang(m["lang"] if "lang" in ks else "en")
+    rows = []
+    if pcode:
+        rows.append([Btn(_t("btn_claim", lg), callback_data=f"pmx:{pcode}", style="primary")])
+    if pid:
+        blabel = (m["btn_label"] if "btn_label" in ks else None) or _t("btn_buy", lg)
+        rows.append([Btn(blabel, callback_data=f"prod:{pid}", style="success")])
+    tk_id = m["ticket_id"] if "ticket_id" in ks else None
+    tk_rate = m["ticket_rate"] if "ticket_rate" in ks else None
+    if tk_id:
+        rows.append([Btn("✍️ Reply", callback_data=f"sup:r:{tk_id}", style="primary"),
+                     Btn("🎫 View", callback_data=f"sup:v:{tk_id}")])
+    if tk_rate:
+        rows += list(rating_markup(tk_rate).inline_keyboard)
+    markup = Markup(rows) if rows else None
+    await bot.send_message(m["user_id"], m["text"], parse_mode=HTML,
+                       disable_web_page_preview=True, reply_markup=markup)
+
+
+async def _outbox_deliver(app, m):
+    """Used by the Redis workers: send inside the right shop; a failed message goes back for a retry."""
+    t = tenancy.get_tenant(app.bot_data["tenant_id"])
+    if t is None:
+        return
+    with tenancy.use(t):
         try:
-            ks = m.keys()
-            pid = m["product_id"] if "product_id" in ks else None
-            pcode = m["promo_code"] if "promo_code" in ks else None
-            lg = _pick_lang(m["lang"] if "lang" in ks else "en")
-            rows = []
-            if pcode:
-                rows.append([Btn(_t("btn_claim", lg), callback_data=f"pmx:{pcode}", style="primary")])
-            if pid:
-                blabel = (m["btn_label"] if "btn_label" in ks else None) or _t("btn_buy", lg)
-                rows.append([Btn(blabel, callback_data=f"prod:{pid}", style="success")])
-            tk_id = m["ticket_id"] if "ticket_id" in ks else None
-            tk_rate = m["ticket_rate"] if "ticket_rate" in ks else None
-            if tk_id:
-                rows.append([Btn("✍️ Reply", callback_data=f"sup:r:{tk_id}", style="primary"),
-                             Btn("🎫 View", callback_data=f"sup:v:{tk_id}")])
-            if tk_rate:
-                rows += list(rating_markup(tk_rate).inline_keyboard)
-            markup = Markup(rows) if rows else None
-            await context.bot.send_message(m["user_id"], m["text"], parse_mode=HTML,
-                                           disable_web_page_preview=True, reply_markup=markup)
+            await _outbox_send(app.bot, m)
+        except Exception as e:
+            if type(e).__name__ == "RetryAfter":
+                raise                      # the worker pauses and re-queues it
+            log.exception("outbox message %s could not be sent", m["id"])
+            db.outbox_failed(m["id"])
+
+
+async def outbox_job(context: ContextTypes.DEFAULT_TYPE):
+    """Deliver messages queued by the admin site. Each message is claimed first, so it is sent only once.
+    With Redis workers running the rows are only handed to the Redis queue; otherwise sent right here."""
+    use_redis = bool(context.application.bot_data.get("redis_ok"))
+    rows = db.outbox_claim(200 if use_redis else 25)
+    if use_redis and rows:
+        if await redis_workers.enqueue(context.application.bot_data["tenant_id"], [dict(r) for r in rows]):
+            return
+    for m in rows:
+        try:
+            await _outbox_send(context.bot, m)
         except Exception:
             log.exception("outbox message %s could not be sent", m["id"])
             db.outbox_failed(m["id"])
@@ -4640,8 +4668,32 @@ def _in_shop(fn):
     return run
 
 
+class PerUserUpdateProcessor(SimpleUpdateProcessor):
+    """Handle updates of DIFFERENT users at the same time, but one user's updates strictly in order.
+    (Default python-telegram-bot handles ONE update at a time for everybody: a single slow tap made every
+    other customer wait.) Same-user ordering keeps payment/quantity steps (user_data) safe."""
+    def __init__(self, max_concurrent_updates=32):
+        super().__init__(max_concurrent_updates)
+        self._locks = {}                       # user id -> [lock, users waiting or running]
+
+    async def do_process_update(self, update, coroutine):
+        uid = update.effective_user.id if getattr(update, "effective_user", None) else 0
+        slot = self._locks.get(uid)
+        if slot is None:
+            slot = self._locks[uid] = [asyncio.Lock(), 0]
+        slot[1] += 1
+        try:
+            async with slot[0]:
+                await coroutine
+        finally:
+            slot[1] -= 1
+            if slot[1] <= 0 and self._locks.get(uid) is slot:
+                del self._locks[uid]
+
+
 def build_application(tenant):
-    app = Application.builder().token(tenant.bot_token).post_init(_set_commands).build()
+    app = (Application.builder().token(tenant.bot_token).post_init(_set_commands)
+           .concurrent_updates(PerUserUpdateProcessor(int(os.getenv("CONCURRENT_UPDATES", "32") or 32))).build())
     app.bot_data["tenant_id"] = tenant.id
     app.add_handler(TypeHandler(Update, _bind), group=-1)
     app.add_handler(CommandHandler("start", start))
@@ -4712,10 +4764,15 @@ async def _start_bot(tenant):
     await app.initialize()
     await app.start()
     await app.updater.start_polling()
+    await redis_workers.start(app, tenant.id, _outbox_deliver)
     return app
 
 
 async def _stop_bot(app):
+    try:
+        await redis_workers.stop(app)
+    except Exception:
+        log.exception("error while stopping the outbox workers")
     for step in (app.updater.stop, app.stop, app.shutdown):
         try:
             await step()

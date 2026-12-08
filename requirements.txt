@@ -4,3 +4,4 @@ flask>=3.0
 waitress>=3.0
 cryptography>=42
 telethon>=1.36,<2
+redis>=5.0,<7

@@ -166,6 +166,14 @@ class Database(GrowthMixin):
                   "idx INTEGER, item TEXT NOT NULL, created_at TEXT)")
         c.execute("CREATE INDEX IF NOT EXISTS ix_order_items_order ON order_items(order_id)")
         c.execute("CREATE INDEX IF NOT EXISTS ix_orders_group ON orders(group_id)")
+        # speed: the product list counts unsold stock per product - without this index every menu open scanned the whole stock table
+        for _ix in ("CREATE INDEX IF NOT EXISTS ix_stock_product_sold ON stock(product_id, sold)",
+                    "CREATE INDEX IF NOT EXISTS ix_orders_user ON orders(user_id)",
+                    "CREATE INDEX IF NOT EXISTS ix_deposits_user ON deposits(user_id, status)"):
+            try:
+                c.execute(_ix)
+            except Exception:
+                pass
         c.execute("UPDATE users SET created_at=? WHERE created_at IS NULL", (self._now(),))
         try:
             import profit
