@@ -1,0 +1,24 @@
+SETUP (repo root me ye 3 files daalo / replace karo)
+- adminsec.py   (NEW)
+- web.py        (replace)
+- cdk_portal.py (replace)
+
+RAILWAY VARIABLES
+- SECRET_KEY     = python -c "import secrets;print(secrets.token_hex(32))"
+- ADMIN_PASSWORD = 20+ characters, unique
+- BOT_TOKEN, OWNER_ID = sahi hone chahiye (2FA code Telegram par aata hai). Bot me ek baar /start dabao.
+- CDK_URL        = https://cdk.digitastore.dpdns.org
+- API_KEY_SECRET ko mat badlo.
+- Optional: TRUSTED_PROXIES=2 agar alert me IP galat dikhe.
+- Emergency (Telegram down): ADMIN_2FA=0 -> login -> wapas 1.
+
+CDK DOMAIN
+Railway -> Settings -> Networking -> Custom Domain -> cdk.digitastore.dpdns.org
+Railway jo CNAME de, DNS me add karo.
+
+TEST
+1. /login galat password -> Telegram alert.
+2. Sahi password -> Telegram code -> dashboard.
+3. Logout -> /cdk-admin -> /login par redirect.
+4. cdk domain par /cdk khule, /login par "Not found".
+Purana buyer naye domain par "already redeemed" dekhe -> /cdk-admin me "Unbind device".

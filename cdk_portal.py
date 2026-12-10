@@ -118,7 +118,8 @@ def _notify_admin(text):
 
 
 def _site_url():
-    return (os.getenv("PUBLIC_URL") or os.getenv("API_BASE_URL") or "").rstrip("/")
+    # CDK_URL = separate customer site for keys (e.g. https://cdk.example.com); falls back to the main site
+    return (os.getenv("CDK_URL") or os.getenv("PUBLIC_URL") or os.getenv("API_BASE_URL") or "").strip().rstrip("/")
 
 
 def expand_rows(c, rows, note="auto"):
@@ -168,7 +169,8 @@ def _new_code(c):
 
 
 def _ip():
-    return request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip()
+    import adminsec
+    return adminsec.client_ip(request)
 
 
 def _blocked(ip):

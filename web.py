@@ -59,13 +59,31 @@ register_netflix_admin(app)
 from cdk_portal import register as register_cdk
 register_cdk(app)
 app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024   # QR uploads
-app.secret_key = os.getenv("SECRET_KEY") or hashlib.sha256(
-    ("shop-admin:" + ADMIN_PASSWORD).encode()
-).hexdigest()
+import adminsec
+from urllib.parse import urlparse
+
+
+def _make_secret_key():
+    """Session signing key.  Best: SECRET_KEY in Railway Variables.  If it is missing we derive a key from a
+    server secret (NOT from the admin password - a password-based key can be guessed offline from a cookie)."""
+    k = os.getenv("SECRET_KEY")
+    if k:
+        return k
+    base = os.getenv("API_KEY_SECRET") or os.getenv("BOT_TOKEN") or ""
+    logging.getLogger("web").warning("SECRET_KEY is not set - set a long random SECRET_KEY in Railway Variables.")
+    if base:
+        return hmac.new(base.encode(), b"flask-session-v1", hashlib.sha256).hexdigest()
+    return hashlib.sha256(("shop-admin:" + ADMIN_PASSWORD).encode()).hexdigest()
+
+
+app.secret_key = _make_secret_key()
+if ADMIN_PASSWORD and len(ADMIN_PASSWORD) < 12:
+    logging.getLogger("web").warning("ADMIN_PASSWORD is shorter than 12 characters - use a long unique one.")
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=bool(os.getenv("RAILWAY_ENVIRONMENT")),
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),      # admin must sign in again after 12 hours
 )
 
 # ---------------------------------------------------------------- templates
@@ -411,6 +429,16 @@ d.addEventListener('keydown',function(e){
 <button type="submit">Sign in</button>
 </form>
 {% if signup != 'closed' %}<p class="muted" style="margin:14px 0 0"><a href="{{ url_for('register_seller') }}">Want your own shop? Create a seller account</a></p>{% endif %}</div>{% endblock %}""",
+    "verify.html": """{% extends 'base.html' %}{% block body %}
+<div class="card login">
+<div class="mark">&#128272;</div>
+<h2>Verification code</h2>
+<p class="muted">A 6-digit code was sent to your Telegram. It is valid for 5 minutes.</p>
+<form method="post">
+<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required autofocus>
+<button type="submit">Verify</button>
+</form>
+<p class="muted" style="margin:14px 0 0"><a href="{{ url_for('login') }}">Back to sign in</a></p></div>{% endblock %}""",
     "dashboard.html": """{% extends 'base.html' %}{% block body %}
 <style>
 .gl{--g:rgba(255,255,255,.10);--gb:rgba(255,255,255,.22);color:#fff;margin-bottom:84px}
@@ -1231,7 +1259,30 @@ def _blocked(ip):
     return len(_attempts[ip]) >= 5
 
 
-PUBLIC_ENDPOINTS = ("login", "static", "register_seller", "storefront", "storefront_json", "netflix_portal", "netflix_portal_auth", "netflix_portal_otp", "cdk_portal.home", "cdk_portal.redeem", "cdk_portal.otp")
+PUBLIC_ENDPOINTS = ("login", "login_verify", "static", "register_seller", "storefront", "storefront_json", "netflix_portal", "netflix_portal_auth", "netflix_portal_otp", "cdk_portal.home", "cdk_portal.redeem", "cdk_portal.otp")
+
+
+# Separate customer site for Netflix keys.  Point a second domain (CDK_URL) at this same Railway service:
+# on that domain ONLY the /cdk pages exist - admin panel, login, API and everything else answer 404.
+CDK_URL = (os.getenv("CDK_URL") or "").strip().rstrip("/")
+CDK_HOST = (urlparse(CDK_URL).hostname or "").lower() if CDK_URL else ""
+CDK_ENDPOINTS = ("cdk_portal.home", "cdk_portal.redeem", "cdk_portal.otp")
+
+
+def _on_cdk_site():
+    return bool(CDK_HOST) and (request.host or "").split(":")[0].strip().lower() == CDK_HOST
+
+
+def cdk_site_only():
+    if _on_cdk_site() and request.endpoint not in CDK_ENDPOINTS:
+        if request.path in ("", "/"):
+            return redirect("/cdk")
+        return Response("Not found", 404)
+    return None
+
+
+# must run before every other hook (the reseller API registers its own hook earlier)
+app.before_request_funcs.setdefault(None, []).insert(0, cdk_site_only)
 
 
 @app.before_request
@@ -1255,11 +1306,29 @@ def guard():
         session.clear()
         flash("This account is not available. Contact the platform owner.", "err")
         return redirect(url_for("login"))
+    if not adminsec.same_origin_ok(request):
+        session.clear()
+        return Response("Blocked: request did not come from this site.", 403)
     ep = request.endpoint or ""
     if not t.is_main and ep.startswith("sellers_admin."):
         return redirect(url_for("dashboard"))
     g._tenant_tok = tenancy.set_current(t)
     return None
+
+
+@app.after_request
+def security_headers(resp):
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    if request.headers.get("X-Forwarded-Proto", request.scheme) == "https":
+        resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    ep = request.endpoint or ""
+    if ep not in ("storefront", "storefront_json", "static"):
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+    if ep not in PUBLIC_ENDPOINTS or ep.startswith("login"):
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return resp
 
 
 @app.teardown_request
@@ -1272,10 +1341,21 @@ def release_shop(exc):
             pass
 
 
+def _finish_login(tid, t, ip):
+    session.clear()
+    session["ok"] = True
+    session["tid"] = tid
+    session.permanent = True
+    if tid == tenancy.MAIN_ID:
+        adminsec.alert_login_ok(ip)
+    ready = tid == tenancy.MAIN_ID or t.can_run_bot
+    return redirect(url_for("dashboard") if ready else url_for("connect"))
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
-        ip = request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[0].strip()
+        ip = adminsec.client_ip(request)
         email = (request.form.get("email") or "").strip()
         password = request.form.get("password", "")
         if _blocked(ip):
@@ -1286,23 +1366,53 @@ def login():
             tid = tenancy.authenticate(email, password)
         elif not ADMIN_PASSWORD:                    # the platform owner
             err = "ADMIN_PASSWORD is not set on the server."
-        elif hmac.compare_digest(password, ADMIN_PASSWORD):
+        elif hmac.compare_digest(password.encode(), ADMIN_PASSWORD.encode()):
             tid = tenancy.MAIN_ID
         if tid:
             t = tenancy.get_tenant(tid)
             if t and t.status == "suspended":
                 err = "This account is suspended. Contact the platform owner."
             elif t:
-                session.clear()
-                session["ok"] = True
-                session["tid"] = tid
-                ready = tid == tenancy.MAIN_ID or t.can_run_bot
-                return redirect(url_for("dashboard") if ready else url_for("connect"))
+                if tid == tenancy.MAIN_ID and adminsec.twofa_enabled():
+                    cid, sent = adminsec.start_challenge(tid, ip)
+                    if sent:
+                        session.clear()
+                        session["2fa_id"] = cid
+                        return redirect(url_for("login_verify"))
+                    err = "Could not send the Telegram code. Check BOT_TOKEN / OWNER_ID (or set ADMIN_2FA=0 to turn 2FA off)."
+                else:
+                    return _finish_login(tid, t, ip)
         elif err is None:
             _attempts.setdefault(ip, []).append(time.time())
             err = "Wrong e-mail or password."
+            if not email:
+                adminsec.alert_login_failed(ip, len(_attempts[ip]))
         flash(err or "Could not log in.", "err")
     return render("login.html")
+
+
+@app.route("/login/verify", methods=["GET", "POST"])
+def login_verify():
+    cid = session.get("2fa_id")
+    if not cid:
+        return redirect(url_for("login"))
+    if request.method == "POST":
+        ip = adminsec.client_ip(request)
+        if _blocked(ip):
+            flash("Too many attempts. Try again in 5 minutes.", "err")
+            return render("verify.html")
+        tid, err, dead = adminsec.check_challenge(cid, request.form.get("code", ""))
+        if tid:
+            t = tenancy.get_tenant(tid)
+            if t and t.status != "suspended":
+                return _finish_login(tid, t, ip)
+            err, dead = "This account is not available.", True
+        _attempts.setdefault(ip, []).append(time.time())
+        flash(err or "Wrong code.", "err")
+        if dead:
+            session.pop("2fa_id", None)
+            return redirect(url_for("login"))
+    return render("verify.html")
 
 
 @app.route("/logout")
