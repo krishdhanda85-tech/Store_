@@ -56,6 +56,8 @@ from netflix_otp import register_admin as register_otp_admin
 register_otp_admin(app)
 from netflix_admin import register_admin as register_netflix_admin
 register_netflix_admin(app)
+from cdk_portal import register as register_cdk
+register_cdk(app)
 app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024   # QR uploads
 app.secret_key = os.getenv("SECRET_KEY") or hashlib.sha256(
     ("shop-admin:" + ADMIN_PASSWORD).encode()
@@ -316,6 +318,7 @@ a:hover{text-decoration:underline}
 {{ nl('smart_admin.home','Smart Promo','sliders') }}
 {{ nl('netflix_admin.home','Netflix customers','users') }}
 {{ nl('otp_admin.home','Netflix OTP','key') }}
+{{ nl('cdk_admin.home','CDK keys','key') }}
 {{ nl('userprices','User prices','tag') }}
 <div class="grp">Growth</div>
 {{ nl('growth_admin.home','Growth settings','sliders') }}
@@ -1228,7 +1231,7 @@ def _blocked(ip):
     return len(_attempts[ip]) >= 5
 
 
-PUBLIC_ENDPOINTS = ("login", "static", "register_seller", "storefront", "storefront_json", "netflix_portal", "netflix_portal_auth", "netflix_portal_otp")
+PUBLIC_ENDPOINTS = ("login", "static", "register_seller", "storefront", "storefront_json", "netflix_portal", "netflix_portal_auth", "netflix_portal_otp", "cdk_portal.home", "cdk_portal.redeem", "cdk_portal.otp")
 
 
 @app.before_request
