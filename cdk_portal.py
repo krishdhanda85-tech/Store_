@@ -28,13 +28,11 @@ import netflix_otp
 from provider import decrypt
 
 admin_bp = Blueprint("cdk_admin", __name__)
-pub_bp = Blueprint("cdk_portal", __name__)
 
 OTP_COOLDOWN = 8            # seconds between two OTP tries of one key
 DEFAULT_DAYS = 30
 DEFAULT_SLOTS = 2
 DEFAULT_OTP_LIMIT = 30      # OTP reads allowed per key (only successful reads count)
-SESSION_MIN = 60            # customer session length (minutes)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cdk_profiles(
@@ -61,12 +59,9 @@ CREATE TABLE IF NOT EXISTS cdk_keys(
 CREATE INDEX IF NOT EXISTS cdk_keys_profile ON cdk_keys(profile_id, status, expires_at);
 """
 
-_fails = {}                 # ip -> [timestamps] wrong-key attempts
-
-
 def _migrate(c):
     """Add the columns used for redeem tracking / one-device binding (safe to run every time)."""
-    for col in ("redeem_ip TEXT", "device_hash TEXT"):
+    for col in ("redeem_ip TEXT", "device_hash TEXT", "tg_id INTEGER", "tg_name TEXT"):
         try:
             c.execute("ALTER TABLE cdk_keys ADD COLUMN " + col)
         except Exception:
@@ -145,8 +140,10 @@ def expand_rows(c, rows, note="auto"):
             code = _new_code(c)
             c.execute("INSERT INTO cdk_keys(code,days,otp_limit,note,created_at) VALUES(?,?,?,?,?)",
                       (code, days, DEFAULT_OTP_LIMIT, note[:80], _now()))
+            bot_u = (os.getenv("CDK_BOT_USERNAME") or "").strip().lstrip("@")
+            where = f"@{bot_u}" if bot_u else "our Telegram redeem bot"
             x["link"] = (f"Netflix key ({days} days): {_fmt_key(code)}\n"
-                         f"Redeem here: {base + '/cdk' if base else '/cdk on our website'}\n"
+                         f"Redeem here: open {where} on Telegram and send this key.\n"
                          "Key works only once - keep it private.")
     except Exception:
         return [{"id": r["id"], "link": r["link"]} for r in rows]
@@ -166,17 +163,6 @@ def _new_code(c):
         code = f"{secrets.randbelow(10 ** 12):012d}"
         if not c.execute("SELECT 1 FROM cdk_keys WHERE code=?", (code,)).fetchone():
             return code
-
-
-def _ip():
-    import adminsec
-    return adminsec.client_ip(request)
-
-
-def _blocked(ip):
-    t = time.time()
-    _fails[ip] = [x for x in _fails.get(ip, []) if t - x < 600]
-    return len(_fails[ip]) >= 8
 
 
 def _left_days(expires_at):
@@ -200,237 +186,9 @@ def _free_profile(c):
 
 
 # ====================================================================== customer portal
-PORTAL = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Redeem your Netflix key</title>
-<style>
-:root{color-scheme:dark}*{box-sizing:border-box}
-body{margin:0;background:#0b0b0f;color:#f2f2f5;font:16px/1.5 system-ui,sans-serif;display:flex;justify-content:center;padding:24px 14px}
-.box{width:100%;max-width:440px}h1{font-size:22px;margin:8px 0 4px}p.m{color:#9a9aa6;margin:0 0 16px;font-size:14px}
-.card{background:#16161d;border:1px solid #262633;border-radius:14px;padding:16px;margin:0 0 14px}
-input{width:100%;padding:13px;border-radius:10px;border:1px solid #333344;background:#0f0f15;color:#fff;font-size:18px;letter-spacing:2px;text-align:center}
-button{width:100%;margin-top:10px;padding:13px;border:0;border-radius:10px;background:#e50914;color:#fff;font-size:16px;font-weight:600}
-.row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #22222e}.row:last-child{border:0}
-.row span{color:#9a9aa6}.row b{word-break:break-all;text-align:right}
-.err{background:#3a1217;border:1px solid #6b1f28;color:#ffb3ba;padding:10px 12px;border-radius:10px;margin:0 0 12px}
-.ok{background:#12301d;border:1px solid #1f6b3a;color:#b6f0c7;padding:10px 12px;border-radius:10px;margin:0 0 12px}
-.code{font-size:34px;letter-spacing:6px;text-align:center;font-weight:700;margin:6px 0}
-a{color:#8ab4ff}small{color:#8a8a98}
-</style></head><body><div class="box">
-<h1>Netflix profile</h1><p class="m">Enter your 12-digit key to get your profile.</p>
-{% for m, t in msgs %}<div class="{{ 'ok' if m == 'ok' else 'err' }}">{{ t }}</div>{% endfor %}
-{% if not info %}
-<div class="card"><form method="post" action="{{ url_for('cdk_portal.redeem') }}" autocomplete="off">
-<input type="hidden" name="csrf" value="{{ csrf }}">
-<input name="key" inputmode="numeric" maxlength="18" placeholder="0000-0000-0000" required autofocus>
-<button type="submit">Redeem key</button></form></div>
-{% else %}
-<div class="card">
-<div class="row"><span>Email</span><b>{{ info.email }}</b></div>
-<div class="row"><span>Profile</span><b>{{ info.profile }}</b></div>
-<div class="row"><span>Passcode / PIN</span><b>{{ info.passcode or '-' }}</b></div>
-<div class="row"><span>Valid till</span><b>{{ info.expires }} ({{ info.left }} day{{ '' if info.left == 1 else 's' }} left)</b></div>
-</div>
-<div class="card">
-{% if result and result.code %}<div class="code">{{ result.code }}</div><small>Enter this code in Netflix.</small>{% endif %}
-{% if result and result.link %}<p><a href="{{ result.link }}" target="_blank" rel="noopener">Open Netflix verification link</a></p>{% endif %}
-<form method="post" action="{{ url_for('cdk_portal.otp') }}"><input type="hidden" name="csrf" value="{{ csrf }}">
-<button type="submit">Send OTP</button></form>
-<p><small>First sign in on Netflix and ask for the code, then press the button. OTP used: {{ info.otp_used }}/{{ info.otp_limit }}</small></p>
-</div>
-<p style="text-align:center"><a href="{{ url_for('cdk_portal.home') }}?logout=1">Use another key</a></p>
-{% endif %}
-</div></body></html>"""
-
-
-def _info(c, kid):
-    r = c.execute("""SELECT k.*, p.profile, p.passcode, m.email FROM cdk_keys k
-                     JOIN cdk_profiles p ON p.id=k.profile_id JOIN otp_mails m ON m.id=p.mail_id
-                     WHERE k.id=?""", (kid,)).fetchone()
-    if not r or r["status"] != "used":
-        return None
-    left = _left_days(r["expires_at"])
-    if left < 0:
-        return None
-    return dict(email=r["email"], profile=r["profile"], passcode=r["passcode"], left=left,
-                expires=r["expires_at"][:10], otp_used=r["otp_used"], otp_limit=r["otp_limit"])
-
-
-def _logged_in():
-    kid = session.get("cdk_id")
-    if kid and time.time() - float(session.get("cdk_at", 0)) > SESSION_MIN * 60:
-        for k in ("cdk_id", "cdk_at"):
-            session.pop(k, None)
-        return None
-    return kid
-
-
-def _csrf():
-    return session.setdefault("cdk_csrf", secrets.token_urlsafe(24))
-
-
-def _csrf_ok():
-    return hmac.compare_digest(str(session.get("cdk_csrf", "")), str(request.form.get("csrf", "")))
-
-
-@pub_bp.route("/cdk", methods=["GET"])
-def home():
-    if request.args.get("logout"):
-        for k in ("cdk_id", "cdk_at", "cdk_result"):
-            session.pop(k, None)
-        return redirect(url_for("cdk_portal.home"))
-    info = None
-    kid = _logged_in()
-    if kid:
-        c = _conn()
-        try:
-            info = _info(c, kid)
-        finally:
-            c.close()
-        if not info:
-            session.pop("cdk_id", None)
-    msgs = [(cat, m) for cat, m in _flashes()]
-    return render_template_string(PORTAL, info=info, csrf=_csrf(), msgs=msgs, result=session.pop("cdk_result", None))
-
-
-def _flashes():
-    out = session.pop("cdk_msgs", []) or []
-    return [tuple(x) for x in out]
-
-
-def _say(kind, text):
-    session["cdk_msgs"] = (session.get("cdk_msgs") or []) + [[kind, text]]
-
-
-@pub_bp.route("/cdk/redeem", methods=["POST"])
-def redeem():
-    if not _csrf_ok():
-        _say("err", "Session expired. Please try again.")
-        return redirect(url_for("cdk_portal.home"))
-    ip = _ip()
-    if _blocked(ip):
-        _say("err", "Too many wrong attempts. Try again in 10 minutes.")
-        return redirect(url_for("cdk_portal.home"))
-    code = "".join(ch for ch in request.form.get("key", "") if ch.isdigit())
-    if len(code) != 12:
-        _fails.setdefault(ip, []).append(time.time())
-        _say("err", "Key must be 12 digits.")
-        return redirect(url_for("cdk_portal.home"))
-    c = _conn()
-    resp = redirect(url_for("cdk_portal.home"))
-    alert = None
-    try:
-        c.execute("BEGIN IMMEDIATE")                 # two people redeeming at once can never take the same slot
-        k = c.execute("SELECT * FROM cdk_keys WHERE code=?", (code,)).fetchone()
-        if not k or k["status"] == "revoked":
-            c.rollback()
-            _fails.setdefault(ip, []).append(time.time())
-            _say("err", "Invalid key.")
-            return redirect(url_for("cdk_portal.home"))
-        cookie_name = f"cdk_d{k['id']}"
-        if k["status"] == "new":
-            p = _free_profile(c)
-            if not p:
-                c.rollback()
-                _say("err", "No profile is free right now. Please try again later or contact support.")
-                return redirect(url_for("cdk_portal.home"))
-            exp = (datetime.utcnow() + timedelta(days=k["days"])).strftime("%Y-%m-%d %H:%M:%S")
-            token = secrets.token_urlsafe(24)
-            c.execute("UPDATE cdk_keys SET status='used', profile_id=?, redeemed_at=?, expires_at=?, "
-                      "redeem_ip=?, device_hash=? WHERE id=?",
-                      (p["id"], _now(), exp, ip, hashlib.sha256(token.encode()).hexdigest(), k["id"]))
-            mail = c.execute("SELECT email FROM otp_mails WHERE id=?", (p["mail_id"],)).fetchone()
-            c.commit()
-            resp.set_cookie(cookie_name, token, max_age=int(k["days"]) * 86400 + 86400, httponly=True,
-                            secure=request.is_secure, samesite="Lax")
-            alert = (f"\U0001F511 Netflix key REDEEMED\n"
-                     f"Key: {_fmt_key(code)}\n"
-                     f"Time: {_ist(_now())}\n"
-                     f"Profile: {p['profile']} ({mail['email'] if mail else '-'})\n"
-                     f"Plan: {k['days']} days - active till {_ist(exp)}\n"
-                     f"Note: {k['note'] or '-'}\nIP: {ip}")
-            _say("ok", "Key redeemed. Your profile is ready.")
-        else:
-            if _left_days(k["expires_at"]) < 0:
-                c.rollback()
-                _say("err", "This key has expired.")
-                return redirect(url_for("cdk_portal.home"))
-            # one key = one buyer: only the browser that redeemed it may open it again
-            mine = request.cookies.get(cookie_name, "")
-            if k["device_hash"]:
-                ok = bool(mine) and hmac.compare_digest(hashlib.sha256(mine.encode()).hexdigest(), k["device_hash"])
-                if not ok:
-                    c.rollback()
-                    _fails.setdefault(ip, []).append(time.time())
-                    _say("err", "This key is already redeemed. A key works for one buyer only. "
-                                "If it is yours, contact support.")
-                    return redirect(url_for("cdk_portal.home"))
-                c.rollback()
-            else:                                    # old key from before binding existed / admin unbound it
-                token = secrets.token_urlsafe(24)
-                c.execute("UPDATE cdk_keys SET device_hash=? WHERE id=?",
-                          (hashlib.sha256(token.encode()).hexdigest(), k["id"]))
-                c.commit()
-                resp.set_cookie(cookie_name, token, max_age=int(k["days"]) * 86400 + 86400, httponly=True,
-                                secure=request.is_secure, samesite="Lax")
-        session["cdk_id"] = k["id"]
-        session["cdk_at"] = time.time()
-    finally:
-        c.close()
-    if alert:
-        _notify_admin(alert)
-    return resp
-
-
-@pub_bp.route("/cdk/otp", methods=["POST"])
-def otp():
-    kid = _logged_in()
-    if not kid or not _csrf_ok():
-        _say("err", "Session expired. Enter your key again.")
-        return redirect(url_for("cdk_portal.home"))
-    c = _conn()
-    try:
-        r = c.execute("""SELECT k.*, m.id mid, m.email, m.pwd_enc, m.imap_host FROM cdk_keys k
-                         JOIN cdk_profiles p ON p.id=k.profile_id JOIN otp_mails m ON m.id=p.mail_id
-                         WHERE k.id=? AND k.status='used'""", (kid,)).fetchone()
-        if not r or _left_days(r["expires_at"]) < 0:
-            _say("err", "This key is not active.")
-            return redirect(url_for("cdk_portal.home"))
-        if r["otp_used"] >= r["otp_limit"]:
-            _say("err", "OTP limit finished for this key. Please contact support.")
-            return redirect(url_for("cdk_portal.home"))
-        wait = OTP_COOLDOWN - (time.time() - r["last_otp_at"])
-        if wait > 0:
-            _say("err", f"Please wait {int(wait) + 1} seconds and press again.")
-            return redirect(url_for("cdk_portal.home"))
-        c.execute("UPDATE cdk_keys SET last_otp_at=? WHERE id=?", (time.time(), kid))
-        c.commit()
-        pwd = decrypt(r["pwd_enc"])
-        if not pwd:
-            _say("err", "Mail is not set up correctly. Contact support.")
-            return redirect(url_for("cdk_portal.home"))
-        try:
-            res = netflix_otp.fetch_netflix_mail(r["email"], pwd, r["imap_host"])
-        except Exception as e:
-            netflix_otp.log.warning("CDK OTP check failed for %s: %s", r["email"], type(e).__name__)
-            _say("err", "Could not check the mail right now. Try again in a minute.")
-            return redirect(url_for("cdk_portal.home"))
-        if not res:
-            _say("err", f"No new Netflix mail in the last {netflix_otp.MAX_AGE_MIN} min. "
-                        "Ask Netflix for the code first, then press again. (This try was not counted.)")
-            return redirect(url_for("cdk_portal.home"))
-        c.execute("UPDATE cdk_keys SET otp_used=otp_used+1 WHERE id=?", (kid,))
-        c.commit()
-        session["cdk_result"] = {"code": res["code"], "link": res["link"]}
-    finally:
-        c.close()
-    return redirect(url_for("cdk_portal.home"))
-
-
-# ====================================================================== admin panel
 ADMIN = r"""{% extends 'base.html' %}{% block body %}
 <h2>CDK keys</h2>
-<p class="muted">Customer page: <b>/cdk</b> &middot; one profile = up to its slot count of active buyers; a slot is free again only after the buyer's days end.</p>
+<p class="muted">Customers redeem in the Telegram bot &middot; one profile = up to its slot count of active buyers; a slot is free again only after the buyer's days end.</p>
 
 {% if new_keys %}<div class="card"><h3>New keys ({{ new_keys|length }})</h3>
 <textarea rows="{{ [new_keys|length + 1, 12]|min }}" readonly onclick="this.select()">{% for k in new_keys %}{{ k }}
@@ -529,8 +287,8 @@ def home():
                     c.execute("UPDATE cdk_keys SET status='revoked' WHERE id=?", (int(f["id"]),)); c.commit()
                     flash("Key revoked.")
                 elif act == "unbind":
-                    c.execute("UPDATE cdk_keys SET device_hash=NULL WHERE id=?", (int(f["id"]),)); c.commit()
-                    flash("Device unbound. The next person who enters this key gets it.")
+                    c.execute("UPDATE cdk_keys SET device_hash=NULL, tg_id=NULL, tg_name=NULL WHERE id=?", (int(f["id"]),)); c.commit()
+                    flash("Unbound. The next Telegram user who sends this key to the bot gets it.")
                 elif act == "reset_otp":
                     c.execute("UPDATE cdk_keys SET otp_used=0 WHERE id=?", (int(f["id"]),)); c.commit()
                     flash("OTP count reset.")
@@ -590,5 +348,4 @@ def home():
 
 
 def register(app):
-    app.register_blueprint(admin_bp)
-    app.register_blueprint(pub_bp)
+    app.register_blueprint(admin_bp)          # /cdk-admin only; customer website removed (use cdk_bot)
