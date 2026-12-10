@@ -12,9 +12,13 @@ Flow
 
 Uses the same mail list / encrypted passwords as the existing "Netflix OTP" admin page.
 """
+import hashlib
 import hmac
 import html as _html
+import os
+import re
 import secrets
+import threading
 import time
 from datetime import datetime, timedelta
 
@@ -60,10 +64,92 @@ CREATE INDEX IF NOT EXISTS cdk_keys_profile ON cdk_keys(profile_id, status, expi
 _fails = {}                 # ip -> [timestamps] wrong-key attempts
 
 
+def _migrate(c):
+    """Add the columns used for redeem tracking / one-device binding (safe to run every time)."""
+    for col in ("redeem_ip TEXT", "device_hash TEXT"):
+        try:
+            c.execute("ALTER TABLE cdk_keys ADD COLUMN " + col)
+        except Exception:
+            pass
+
+
 def _conn():
     c = netflix_otp._conn()            # same shop DB as the OTP mails
     c.executescript(SCHEMA)
+    _migrate(c)
     return c
+
+
+def _ist(utc_str):
+    """'2026-12-10 16:34:00' (UTC) -> '10 Dec 2026, 10:04 PM IST'."""
+    try:
+        d = datetime.strptime(utc_str, "%Y-%m-%d %H:%M:%S") + timedelta(hours=5, minutes=30)
+        return d.strftime("%d %b %Y, %I:%M %p") + " IST"
+    except Exception:
+        return utc_str or "-"
+
+
+def _owner_target():
+    """(bot_token, owner_chat_id) of the current shop - read in the request thread."""
+    try:
+        import tenancy
+        t = tenancy.cur()
+        token = getattr(t, "bot_token", "") or os.getenv("BOT_TOKEN", "")
+        owner = getattr(t, "owner_id", 0) or int(os.getenv("OWNER_ID", "0") or 0)
+    except Exception:
+        token, owner = os.getenv("BOT_TOKEN", ""), int(os.getenv("OWNER_ID", "0") or 0)
+    return token, owner
+
+
+def _notify_admin(text):
+    """Best-effort Telegram message to the shop owner; never blocks or breaks a redeem."""
+    token, owner = _owner_target()
+    if not (token and owner):
+        return
+
+    def _send():
+        try:
+            import requests
+            requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                          json={"chat_id": owner, "text": text}, timeout=8)
+        except Exception:
+            pass
+    threading.Thread(target=_send, daemon=True).start()
+
+
+def _site_url():
+    return (os.getenv("PUBLIC_URL") or os.getenv("API_BASE_URL") or "").rstrip("/")
+
+
+def expand_rows(c, rows, note="auto"):
+    """Used at delivery time (bot buy, crypto buy, reseller API).
+
+    Stock lines written as  CDK:30  (30 = days) are replaced by a freshly generated one-time key.
+    Normal stock lines are returned unchanged.  Runs inside the caller's transaction (connection `c`)
+    and never raises - on any problem the original rows are returned so a sale is never blocked.
+    Returns a list of dicts {"id":..., "link":...}.
+    """
+    out = [{"id": r["id"], "link": r["link"]} for r in rows]
+    try:
+        todo = [x for x in out if re.match(r"^\s*CDK\s*:\s*\d+\s*$", x["link"] or "", re.I)]
+        if not todo:
+            return out
+        for stmt in SCHEMA.split(";"):
+            if stmt.strip():
+                c.execute(stmt)
+        _migrate(c)
+        base = _site_url()
+        for x in todo:
+            days = max(1, int(re.search(r"\d+", x["link"]).group(0)))
+            code = _new_code(c)
+            c.execute("INSERT INTO cdk_keys(code,days,otp_limit,note,created_at) VALUES(?,?,?,?,?)",
+                      (code, days, DEFAULT_OTP_LIMIT, note[:80], _now()))
+            x["link"] = (f"Netflix key ({days} days): {_fmt_key(code)}\n"
+                         f"Redeem here: {base + '/cdk' if base else '/cdk on our website'}\n"
+                         "Key works only once - keep it private.")
+    except Exception:
+        return [{"id": r["id"], "link": r["link"]} for r in rows]
+    return out
 
 
 def _now():
@@ -229,6 +315,8 @@ def redeem():
         _say("err", "Key must be 12 digits.")
         return redirect(url_for("cdk_portal.home"))
     c = _conn()
+    resp = redirect(url_for("cdk_portal.home"))
+    alert = None
     try:
         c.execute("BEGIN IMMEDIATE")                 # two people redeeming at once can never take the same slot
         k = c.execute("SELECT * FROM cdk_keys WHERE code=?", (code,)).fetchone()
@@ -237,6 +325,7 @@ def redeem():
             _fails.setdefault(ip, []).append(time.time())
             _say("err", "Invalid key.")
             return redirect(url_for("cdk_portal.home"))
+        cookie_name = f"cdk_d{k['id']}"
         if k["status"] == "new":
             p = _free_profile(c)
             if not p:
@@ -244,20 +333,51 @@ def redeem():
                 _say("err", "No profile is free right now. Please try again later or contact support.")
                 return redirect(url_for("cdk_portal.home"))
             exp = (datetime.utcnow() + timedelta(days=k["days"])).strftime("%Y-%m-%d %H:%M:%S")
-            c.execute("UPDATE cdk_keys SET status='used', profile_id=?, redeemed_at=?, expires_at=? WHERE id=?",
-                      (p["id"], _now(), exp, k["id"]))
+            token = secrets.token_urlsafe(24)
+            c.execute("UPDATE cdk_keys SET status='used', profile_id=?, redeemed_at=?, expires_at=?, "
+                      "redeem_ip=?, device_hash=? WHERE id=?",
+                      (p["id"], _now(), exp, ip, hashlib.sha256(token.encode()).hexdigest(), k["id"]))
+            mail = c.execute("SELECT email FROM otp_mails WHERE id=?", (p["mail_id"],)).fetchone()
             c.commit()
+            resp.set_cookie(cookie_name, token, max_age=int(k["days"]) * 86400 + 86400, httponly=True,
+                            secure=request.is_secure, samesite="Lax")
+            alert = (f"\U0001F511 Netflix key REDEEMED\n"
+                     f"Key: {_fmt_key(code)}\n"
+                     f"Time: {_ist(_now())}\n"
+                     f"Profile: {p['profile']} ({mail['email'] if mail else '-'})\n"
+                     f"Plan: {k['days']} days - active till {_ist(exp)}\n"
+                     f"Note: {k['note'] or '-'}\nIP: {ip}")
             _say("ok", "Key redeemed. Your profile is ready.")
         else:
-            c.rollback()
             if _left_days(k["expires_at"]) < 0:
+                c.rollback()
                 _say("err", "This key has expired.")
                 return redirect(url_for("cdk_portal.home"))
+            # one key = one buyer: only the browser that redeemed it may open it again
+            mine = request.cookies.get(cookie_name, "")
+            if k["device_hash"]:
+                ok = bool(mine) and hmac.compare_digest(hashlib.sha256(mine.encode()).hexdigest(), k["device_hash"])
+                if not ok:
+                    c.rollback()
+                    _fails.setdefault(ip, []).append(time.time())
+                    _say("err", "This key is already redeemed. A key works for one buyer only. "
+                                "If it is yours, contact support.")
+                    return redirect(url_for("cdk_portal.home"))
+                c.rollback()
+            else:                                    # old key from before binding existed / admin unbound it
+                token = secrets.token_urlsafe(24)
+                c.execute("UPDATE cdk_keys SET device_hash=? WHERE id=?",
+                          (hashlib.sha256(token.encode()).hexdigest(), k["id"]))
+                c.commit()
+                resp.set_cookie(cookie_name, token, max_age=int(k["days"]) * 86400 + 86400, httponly=True,
+                                secure=request.is_secure, samesite="Lax")
         session["cdk_id"] = k["id"]
         session["cdk_at"] = time.time()
     finally:
         c.close()
-    return redirect(url_for("cdk_portal.home"))
+    if alert:
+        _notify_admin(alert)
+    return resp
 
 
 @pub_bp.route("/cdk/otp", methods=["POST"])
@@ -348,19 +468,27 @@ ADMIN = r"""{% extends 'base.html' %}{% block body %}
 <label>Note <span class="hint">optional (buyer / batch)</span></label><input name="note">
 <button type="submit" class="green">Generate</button></form></div>
 
+<div class="card"><h3>Redeem log <span class="muted">(latest 30)</span></h3><div class="scroll"><table>
+<tr><th>When</th><th>Key</th><th>Profile</th><th>Active till</th><th>IP</th></tr>
+{% for r in redeems %}<tr><td>{{ r.when }}</td><td>{{ r.code }}<div class="muted" style="font-size:12px">{{ r.note or '' }}</div></td>
+<td>{{ r.profile or '-' }}<div class="muted" style="font-size:12px">{{ r.email or '' }}</div></td><td>{{ r.till }}</td><td>{{ r.redeem_ip or '-' }}</td></tr>
+{% else %}<tr><td colspan="5">No key redeemed yet.</td></tr>{% endfor %}
+</table></div></div>
+
 <div class="card"><h3>Keys <span class="muted">({{ f }})</span></h3>
 <p><a href="?f=all">all</a> &middot; <a href="?f=new">unused</a> &middot; <a href="?f=used">active</a> &middot; <a href="?f=expired">expired</a> &middot; <a href="?f=revoked">revoked</a></p>
 <div class="scroll"><table>
-<tr><th>Key</th><th>Status</th><th>Profile</th><th>Ends</th><th>OTP</th><th></th></tr>
+<tr><th>Key</th><th>Status</th><th>Profile</th><th>Redeemed</th><th>Ends</th><th>OTP</th><th></th></tr>
 {% for k in keys %}<tr>
 <td>{{ k.code }}<div class="muted" style="font-size:12px">{{ k.note or '' }}</div></td><td>{{ k.state }}</td>
 <td>{{ k.profile or '-' }}<div class="muted" style="font-size:12px">{{ k.email or '' }}</div></td>
-<td>{{ (k.expires_at or '')[:10] or '-' }}</td><td>{{ k.otp_used }}/{{ k.otp_limit }}</td>
+<td>{{ k.redeemed_ist or '-' }}</td><td>{{ (k.expires_at or '')[:10] or '-' }}</td><td>{{ k.otp_used }}/{{ k.otp_limit }}</td>
 <td style="white-space:nowrap">
 {% if k.status != 'revoked' %}<form method="post" style="display:inline" onsubmit="return confirm('Revoke this key and free its slot?')"><input type="hidden" name="action" value="revoke"><input type="hidden" name="id" value="{{ k.id }}"><button class="sm red">Revoke</button></form>{% endif %}
 {% if k.status == 'used' %}<form method="post" style="display:inline"><input type="hidden" name="action" value="reset_otp"><input type="hidden" name="id" value="{{ k.id }}"><button class="sm">Reset OTP</button></form>
+<form method="post" style="display:inline" onsubmit="return confirm('Let the buyer open this key from a new browser/phone?')"><input type="hidden" name="action" value="unbind"><input type="hidden" name="id" value="{{ k.id }}"><button class="sm">Unbind device</button></form>
 <form method="post" style="display:inline"><input type="hidden" name="action" value="extend"><input type="hidden" name="id" value="{{ k.id }}"><button class="sm green">+30d</button></form>{% endif %}
-</td></tr>{% else %}<tr><td colspan="6">No keys.</td></tr>{% endfor %}
+</td></tr>{% else %}<tr><td colspan="7">No keys.</td></tr>{% endfor %}
 </table></div></div>
 {% endblock %}"""
 
@@ -398,6 +526,9 @@ def home():
                 elif act == "revoke":
                     c.execute("UPDATE cdk_keys SET status='revoked' WHERE id=?", (int(f["id"]),)); c.commit()
                     flash("Key revoked.")
+                elif act == "unbind":
+                    c.execute("UPDATE cdk_keys SET device_hash=NULL WHERE id=?", (int(f["id"]),)); c.commit()
+                    flash("Device unbound. The next person who enters this key gets it.")
                 elif act == "reset_otp":
                     c.execute("UPDATE cdk_keys SET otp_used=0 WHERE id=?", (int(f["id"]),)); c.commit()
                     flash("OTP count reset.")
@@ -435,13 +566,21 @@ def home():
             d["state"] = ("revoked" if r["status"] == "revoked" else "unused" if r["status"] == "new"
                           else "active" if (r["expires_at"] or "") > now else "expired")
             d["code"] = _fmt_key(r["code"])
+            d["redeemed_ist"] = _ist(r["redeemed_at"]) if r["redeemed_at"] else ""
             if flt == "all" or (flt == "new" and d["state"] == "unused") or flt == d["state"] or \
                     (flt == "used" and d["state"] == "active"):
                 keys.append(d)
+        redeems = []
+        for r in c.execute("""SELECT k.*, p.profile, m.email FROM cdk_keys k
+                              LEFT JOIN cdk_profiles p ON p.id=k.profile_id LEFT JOIN otp_mails m ON m.id=p.mail_id
+                              WHERE k.redeemed_at IS NOT NULL ORDER BY k.redeemed_at DESC LIMIT 30""").fetchall():
+            d = dict(r)
+            d["code"] = _fmt_key(r["code"]); d["when"] = _ist(r["redeemed_at"]); d["till"] = _ist(r["expires_at"])
+            redeems.append(d)
         n_new = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE status='new'").fetchone()[0]
         n_act = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE status='used' AND expires_at>?", (now,)).fetchone()[0]
         mails = c.execute("SELECT id,email FROM otp_mails ORDER BY email").fetchall()
-        return web.render_str(ADMIN, profiles=profiles, keys=keys, f=flt, new_keys=new_keys, mails=mails,
+        return web.render_str(ADMIN, profiles=profiles, keys=keys, redeems=redeems, f=flt, new_keys=new_keys, mails=mails,
                               n_new=n_new, n_act=n_act, free_slots=free_slots,
                               slots=DEFAULT_SLOTS, days=DEFAULT_DAYS, otp_limit=DEFAULT_OTP_LIMIT)
     finally:

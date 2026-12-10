@@ -574,6 +574,7 @@ def create_order():
     stock = c.execute("SELECT id,link FROM stock WHERE product_id=? AND sold=0 ORDER BY id LIMIT ?", (pid, qty)).fetchall()
     if len(stock) != qty:
         c.rollback(); c.close(); return _error("insufficient_stock", 409)
+    import cdk_portal; stock = cdk_portal.expand_rows(c, stock, "reseller " + str(g.reseller["id"]))   # CDK:<days> stock -> fresh key
     discount = max(0.0, min(90.0, float(reseller["price_discount"] or 0)))
     unit = round(float(product["price"]) * (1 - discount / 100), 2)
     amount = round(unit * qty, 2)

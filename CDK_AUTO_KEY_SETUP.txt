@@ -1,0 +1,36 @@
+NETFLIX KEY (CDK) - AUTO KEY + REDEEM ALERT
+===========================================
+
+Changed files (replace in your repo, same names):
+- cdk_portal.py
+- db.py
+- reseller_api.py
+
+WHAT IS NEW
+1) Auto key: add stock lines for the Netflix product like   CDK:30   (30 = days).
+   When a customer buys (bot balance, crypto, or reseller API) that line becomes a fresh
+   unique 12-digit key automatically. Add as many CDK:30 lines as you want to sell.
+   Normal stock lines (email|profile...) still work exactly as before.
+2) One key = one buyer. After the first redeem the key is locked to that browser.
+   Anyone else entering it gets "already redeemed". Admin button "Unbind device" lets
+   the real buyer open it from a new phone/browser.
+3) Admin gets a Telegram message the moment a key is redeemed (key, time in IST,
+   profile, active till). Also /cdk-admin has a "Redeem log" card + "Redeemed" column.
+4) Subscription starts at redeem time (already existed): days count from redeem.
+5) A profile still holds max 2 active buyers (slots). Slot frees only when buyer's days end.
+
+SETUP
+- Railway variables: OWNER_ID (your Telegram numeric ID) and BOT_TOKEN must be set (alerts).
+- PUBLIC_URL = https://shop.digitastore.dpdns.org  (so the delivered message has the /cdk link)
+- In /cdk-admin add your Netflix profiles (mail + profile + PIN + slots=2).
+- Create/choose the Netflix product, add stock lines:  CDK:30  (repeat per key you can sell).
+- Customer opens  https://shop.digitastore.dpdns.org/cdk  and enters the key.
+
+TEST BEFORE SELLING
+1. Add 1 profile in /cdk-admin, add 1 stock line CDK:30 to a test product.
+2. Buy it from the bot -> you must receive a key text.
+3. Redeem it on /cdk -> you get an alert on Telegram and a row in "Redeem log".
+4. Open the same key in another browser -> must say "already redeemed".
+
+Note: tested only the key-generation logic here (Flask not installable in this sandbox).
+Deploy and run the 4 test steps above once.

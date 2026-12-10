@@ -452,6 +452,7 @@ class Database(GrowthMixin):
         links=c.execute("SELECT id,link FROM stock WHERE product_id=? AND sold=0 ORDER BY id LIMIT ?",(o["product_id"],o["quantity"])).fetchall()
         if len(links) != o["quantity"]:
             c.rollback(); c.close(); return None
+        import cdk_portal; links = cdk_portal.expand_rows(c, links, "bot order " + oid)   # CDK:<days> stock -> fresh key
         for x in links:
             c.execute("UPDATE stock SET sold=1 WHERE id=?",(x["id"],))
         c.execute("UPDATE orders SET status='paid',paid_at=?,paid_with='crypto' WHERE id=?",(datetime.now(timezone.utc).isoformat(),oid))
@@ -536,6 +537,7 @@ class Database(GrowthMixin):
         links=c.execute("SELECT id,link FROM stock WHERE product_id=? AND sold=0 ORDER BY id LIMIT ?",(pid,qty)).fetchall()
         if len(links) != qty:
             c.rollback(); c.close(); return "stock"
+        import cdk_portal; links = cdk_portal.expand_rows(c, links, "bot order")   # CDK:<days> stock -> fresh key
         for x in links:
             c.execute("UPDATE stock SET sold=1 WHERE id=?", (x["id"],))
         oid="ORD-"+secrets.token_hex(5).upper()
