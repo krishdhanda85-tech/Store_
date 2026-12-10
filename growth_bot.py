@@ -461,7 +461,8 @@ async def growth_job(context):
     """Runs every ~2 minutes inside each shop."""
     B = _B()
     db = B.db
-    for name, fn in (("restock", db.restock_run), ("low balance", db.lowbal_run)):
+    for name, fn in (("new product", db.announce_new_products), ("restock", db.restock_run),
+                     ("low balance", db.lowbal_run)):
         try:
             await asyncio.to_thread(fn)
         except Exception:

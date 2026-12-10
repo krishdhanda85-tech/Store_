@@ -162,6 +162,9 @@ class Database(GrowthMixin):
             for name, ddl in columns:
                 if name not in have:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+        if "announced" not in cols("products"):
+            c.execute("ALTER TABLE products ADD COLUMN announced INTEGER DEFAULT 0")
+            c.execute("UPDATE products SET announced=1")      # old products are not "new"
         c.execute("CREATE TABLE IF NOT EXISTS order_items(id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT NOT NULL, "
                   "idx INTEGER, item TEXT NOT NULL, created_at TEXT)")
         c.execute("CREATE INDEX IF NOT EXISTS ix_order_items_order ON order_items(order_id)")
@@ -854,23 +857,58 @@ class Database(GrowthMixin):
         text=(f"📉 <b>Price Drop!</b>\n\n<b>{name}</b>\n\n"
               f"💰 Was: <s>${old:.2f} USDT</s>\n✅ Now: <b>${new:.2f} USDT</b>\n\n"
               f"<i>Just limited time offer — buy now!</i>")
-        return self._queue_alert(pid, text, f"🛒 Buy {p['name']}"[:60], f"Price drop: {p['name']}")
+        return self._queue_alert(pid, text, "🛒 " + self._buy_label(p["name"]), f"Price drop: {p['name']}")
+
+    # "{product}" is replaced by bot.py (product icon + name) when the message is sent
+    def _stock_text(self, head, price, lines):
+        return (f"{head}\n\nProduct: <b>{{product}}</b>\n{lines}"
+                f"Price: <b>${float(price or 0):.2f} USDT</b>\n\nTap below to buy now.")
+
+    @staticmethod
+    def _buy_label(name):
+        name = str(name or "").strip()
+        if name.lower().startswith("buy "):
+            name = name[4:].strip()           # no more "Buy Buy ..."
+        return f"Buy {name}"[:60]
 
     def alert_new_stock(self, pid, added, before):
         if added<=0 or str(self.get_setting("alert_newstock", "1")) != "1":
             return 0
         c=self.conn()
-        p=c.execute("SELECT name,price,kind,active FROM products WHERE id=?", (pid,)).fetchone()
+        p=c.execute("SELECT name,price,active,announced FROM products WHERE id=?", (pid,)).fetchone()
         c.close()
-        if not p or not p["active"]:
-            return 0
+        if not p or not p["active"] or not p["announced"]:
+            return 0                          # brand-new product: announce_new_products() sends it instead
         if not self._alert_cooldown_ok(f"alert_ns_{pid}", 1 if before<=0 else 6):
             return 0
-        name=self._h(p["name"])
-        head="🔔 <b>Back in Stock!</b>" if before<=0 else "🆕 <b>New Stock Alert!</b>"
-        text=(f"{head}\n\n<b>{name}</b>\n\n💰 Price: <b>${float(p['price'] or 0):.2f} USDT</b>\n"
-              f"📦 Available: <b>{before+added}</b>\n\n<i>Limited stock — grab it before it sells out!</i>")
-        return self._queue_alert(pid, text, f"🛒 Buy {p['name']}"[:60], f"New stock: {p['name']}")
+        text=self._stock_text("🚨 <b>Stock Alert!</b>", p["price"],
+                              f"New stock added: <b>+{added}</b>\nTotal available: <b>{before+added}</b>\n")
+        return self._queue_alert(pid, text, self._buy_label(p["name"]), f"New stock: {p['name']}")
+
+    def announce_new_products(self, limit=3):
+        """Alert everyone about products not announced yet (once each). Waits until the product can be bought."""
+        c=self.conn()
+        new={r["id"] for r in c.execute("SELECT id FROM products WHERE active=1 AND COALESCE(announced,0)=0")}
+        c.close()
+        if not new:
+            return 0
+        done=0
+        for p in self.list_products():
+            manual=(p["kind"] or "auto") == "manual"
+            if p["id"] not in new or float(p["price"] or 0)<=0 or not (manual or p["stock"]>0):
+                continue
+            c=self.conn()
+            claimed=c.execute("UPDATE products SET announced=1 WHERE id=? AND COALESCE(announced,0)=0", (p["id"],)).rowcount
+            c.commit(); c.close()
+            if not claimed or str(self.get_setting("alert_newproduct", "1")) != "1":
+                continue
+            lines="" if manual else f"Total available: <b>{p['stock']}</b>\n"
+            self._queue_alert(p["id"], self._stock_text("🆕 <b>New Product Added!</b>", p["price"], lines),
+                              self._buy_label(p["name"]), f"New product: {p['name']}")
+            done+=1
+            if done>=limit:
+                break                         # the rest go out in the next run
+        return done
 
     def set_product_info(self, pid, field, value):
         if field not in ("description", "delivery", "warranty"):

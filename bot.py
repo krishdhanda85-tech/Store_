@@ -3241,9 +3241,20 @@ async def _outbox_send(bot, m):
     rows = []
     if pcode:
         rows.append([Btn(_t("btn_claim", lg), callback_data=f"pmx:{pcode}", style="primary")])
+    text = m["text"]
     if pid:
         blabel = (m["btn_label"] if "btn_label" in ks else None) or _t("btn_buy", lg)
-        rows.append([Btn(blabel, callback_data=f"prod:{pid}", style="success")])
+        p = db.get_product_any(pid) if "{product}" in text else None
+        if p:                                       # stock / new product alert
+            name = card_name_html(p)
+            if "<tg-emoji" not in name and name[:1].isalnum():
+                name = "🛍 " + name
+            text = text.replace("{product}", name)
+            icon = product_icon_for(p) if BUTTON_ICONS else None
+            rows.append([Btn(blabel if icon else "🛒 " + blabel, callback_data=f"prod:{pid}",
+                             style="green", icon=icon, keep=True)])
+        else:
+            rows.append([Btn(blabel, callback_data=f"prod:{pid}", style="success")])
     tk_id = m["ticket_id"] if "ticket_id" in ks else None
     tk_rate = m["ticket_rate"] if "ticket_rate" in ks else None
     if tk_id:
@@ -3252,7 +3263,7 @@ async def _outbox_send(bot, m):
     if tk_rate:
         rows += list(rating_markup(tk_rate).inline_keyboard)
     markup = Markup(rows) if rows else None
-    await bot.send_message(m["user_id"], m["text"], parse_mode=HTML,
+    await bot.send_message(m["user_id"], text, parse_mode=HTML,
                        disable_web_page_preview=True, reply_markup=markup)
 
 
