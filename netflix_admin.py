@@ -119,7 +119,7 @@ def _remind(db, c, s):
     return True
 
 
-@bp.route("/netflix", methods=["GET", "POST"])
+@bp.route("/netflix-customers", methods=["GET", "POST"])
 def home():
     import web
     db = web.db

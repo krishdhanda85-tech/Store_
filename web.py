@@ -1228,14 +1228,14 @@ def _blocked(ip):
     return len(_attempts[ip]) >= 5
 
 
-PUBLIC_ENDPOINTS = ("login", "static", "register_seller", "storefront", "storefront_json")
+PUBLIC_ENDPOINTS = ("login", "static", "register_seller", "storefront", "storefront_json", "netflix_portal", "netflix_portal_auth", "netflix_portal_otp")
 
 
 @app.before_request
 def guard():
     """Decides who is logged in and points `db` / `binance` at THEIR shop for this request."""
     if request.path.startswith("/api"):
-        return None                       # the API picks the shop from the API key
+        return None                       # API blueprint performs its own API-key authentication
     if request.endpoint in PUBLIC_ENDPOINTS:
         return None
     tid = session.get("tid")
@@ -1301,6 +1301,118 @@ def login():
 def logout():
     session.clear()
     return redirect(url_for("login"))
+
+
+# ---------------------------------------------------------------- Netflix customer portal
+# Customer authentication is verified with Telegram's signed Login Widget payload.
+# A Telegram numeric user ID supplied by a browser form is NEVER trusted by itself.
+import secrets as _secrets
+from datetime import datetime as _dt, timezone as _tz
+
+_NETFLIX_PORTAL_PAGE = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#09090b"><title>Netflix Access</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -20%,#401018 0%,#151014 45%,#09090b 80%);color:#f7f4f4;font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh;display:grid;place-items:center;padding:22px}
+.wrap{width:min(100%,520px)}.brand{font-size:25px;font-weight:900;letter-spacing:-1px;color:#e50914;margin-bottom:26px}.card{background:#171417;border:1px solid #34272b;border-radius:22px;padding:28px;box-shadow:0 24px 80px #0008}.eyebrow{color:#ff6970;font-size:11px;font-weight:800;letter-spacing:2px;text-transform:uppercase}h1{font-size:29px;line-height:1.15;margin:9px 0 10px}p{color:#bdb4b7;margin:0 0 20px}.login{display:flex;justify-content:center;padding:15px 0}.status{padding:13px 15px;border-radius:12px;background:#251c20;color:#d7cdd0;margin:14px 0}.grant{border:1px solid #413136;border-radius:14px;padding:15px;margin:12px 0;display:flex;align-items:center;justify-content:space-between;gap:12px}.grant small{display:block;color:#a99da1}.btn{border:0;border-radius:10px;background:#e50914;color:#fff;padding:11px 15px;font-weight:800;cursor:pointer}.btn:disabled{opacity:.45}.code{font-size:27px;font-weight:900;letter-spacing:5px;color:#fff;background:#09090b;border:1px dashed #75434a;border-radius:12px;padding:15px;text-align:center;margin:12px 0}.lang{float:right;background:#282126;color:#fff;border:1px solid #4b3a40;border-radius:9px;padding:7px}.foot{font-size:12px;color:#8f8589;text-align:center;margin:17px 0}.hidden{display:none}
+[dir=rtl] .brand{text-align:right}[dir=rtl] .grant{flex-direction:row-reverse}
+</style></head><body><main class="wrap"><select class="lang" id="lang" aria-label="Language"><option value="en">English</option><option value="es">Español</option><option value="ar">العربية</option><option value="fa">فارسی</option></select>
+<div class="brand">NETFLIX ACCESS</div><section class="card"><div class="eyebrow" data-i="eyebrow">SECURE CUSTOMER PORTAL</div><h1 data-i="title">Your Netflix access</h1><p data-i="desc">Sign in with the Telegram account used for your purchase. Your access is checked securely.</p>
+{% if not user %}<div class="status" data-i="loginhint">Sign in to view the Netflix profiles assigned to your account.</div><div class="login"><script async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="{{ bot_username }}" data-size="large" data-radius="10" data-onauth="onTelegramAuth(user)" data-request-access="write"></script></div>
+{% else %}<div class="status"><span data-i="signed">Signed in as</span> <b>{{ user }}</b> · <a href="/netflix?logout=1" style="color:#ff747a" data-i="signout">Sign out</a></div>
+{% if message %}<div class="status">{{ message }}</div>{% endif %}
+{% for g in grants %}<div class="grant"><div><b>{{ g.email }}</b><small>{{ g.profile or 'Netflix profile' }} · {{ g.remaining }} access use(s) remaining</small></div><form method="post" action="/netflix/otp"><input type="hidden" name="grant_id" value="{{ g.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" type="submit" data-i="get">Get code</button></form></div>{% else %}<div class="status" data-i="nogrants">No active Netflix access was found for this Telegram account. Contact support if you recently purchased.</div>{% endfor %}
+{% if result %}<div class="status" data-i="result">Your result</div>{% if result.code %}<div class="code">{{ result.code }}</div>{% endif %}{% if result.link %}<p><a href="{{ result.link }}" rel="noopener noreferrer" target="_blank" style="color:#ff747a" data-i="openlink">Open Netflix sign-in link</a></p>{% endif %}<p>{{ result.message }}</p>{% endif %}{% endif %}</section><div class="foot">Only profiles assigned to your verified Telegram account are shown.</div></main>
+<script>
+function onTelegramAuth(user){const f=document.createElement('form');f.method='POST';f.action='/netflix/auth';for(const [k,v] of Object.entries(user)){const i=document.createElement('input');i.type='hidden';i.name=k;i.value=v;f.appendChild(i)}document.body.appendChild(f);f.submit()}
+const dict={en:{eyebrow:'SECURE CUSTOMER PORTAL',title:'Your Netflix access',desc:'Sign in with the Telegram account used for your purchase. Your access is checked securely.',loginhint:'Sign in to view the Netflix profiles assigned to your account.',signed:'Signed in as',signout:'Sign out',get:'Get code',nogrants:'No active Netflix access was found for this Telegram account. Contact support if you recently purchased.',result:'Your result',openlink:'Open Netflix sign-in link'},es:{eyebrow:'PORTAL SEGURO',title:'Tu acceso a Netflix',desc:'Inicia sesión con la cuenta de Telegram utilizada para tu compra.',loginhint:'Inicia sesión para ver los perfiles asignados.',signed:'Sesión iniciada:',signout:'Cerrar sesión',get:'Obtener código',nogrants:'No hay acceso activo para esta cuenta de Telegram. Contacta con soporte.',result:'Tu resultado',openlink:'Abrir enlace de Netflix'},ar:{eyebrow:'بوابة العملاء الآمنة',title:'دخولك إلى نتفلكس',desc:'سجّل الدخول بحساب تيليجرام المستخدم عند الشراء.',loginhint:'سجّل الدخول لعرض الملفات المخصصة لحسابك.',signed:'تم تسجيل الدخول باسم',signout:'تسجيل الخروج',get:'الحصول على الرمز',nogrants:'لا يوجد وصول نشط لهذا الحساب. تواصل مع الدعم.',result:'النتيجة',openlink:'فتح رابط تسجيل الدخول'},fa:{eyebrow:'درگاه امن مشتری',title:'دسترسی نتفلیکس شما',desc:'با حساب تلگرامی که هنگام خرید استفاده کردید وارد شوید.',loginhint:'برای دیدن پروفایل‌های اختصاص‌یافته وارد شوید.',signed:'وارد شده با',signout:'خروج',get:'دریافت کد',nogrants:'برای این حساب دسترسی فعالی پیدا نشد. با پشتیبانی تماس بگیرید.',result:'نتیجه',openlink:'باز کردن لینک ورود نتفلیکس'}};
+document.getElementById('lang').addEventListener('change',e=>{const l=e.target.value;document.documentElement.lang=l;document.documentElement.dir=['ar','fa'].includes(l)?'rtl':'ltr';document.querySelectorAll('[data-i]').forEach(n=>{const v=dict[l][n.dataset.i];if(v)n.textContent=v})});
+</script></body></html>"""
+
+
+def _telegram_login_valid(data):
+    token = os.getenv("BOT_TOKEN", "").strip()
+    if not token:
+        return False
+    try:
+        auth_date = int(data.get("auth_date", "0"))
+        if abs(time.time() - auth_date) > 86400:
+            return False
+        check = "\n".join(f"{k}={v}" for k, v in sorted(data.items()) if k != "hash")
+        secret = hashlib.sha256(token.encode()).digest()
+        expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, str(data.get("hash", "")))
+    except Exception:
+        return False
+
+
+def _netflix_portal_data(uid):
+    import netflix_otp
+    c = netflix_otp._conn()
+    try:
+        rows = c.execute("""SELECT g.id,g.otp_limit,g.used,g.line,m.email
+                           FROM otp_grants g JOIN otp_mails m ON m.id=g.mail_id
+                           WHERE g.user_id=? AND g.used<g.otp_limit ORDER BY g.id""", (uid,)).fetchall()
+        out=[]
+        for r in rows:
+            out.append({"id":r["id"],"email":r["email"],"profile":netflix_otp._profile_hint(r["line"]),"remaining":r["otp_limit"]-r["used"]})
+        return out
+    finally:
+        c.close()
+
+
+@app.route("/netflix", methods=["GET"])
+def netflix_portal():
+    if request.args.get("logout"):
+        session.pop("nf_uid", None); session.pop("nf_name", None); session.pop("nf_csrf", None); session.pop("nf_auth_at", None)
+        return redirect("/netflix")
+    uid=session.get("nf_uid")
+    if uid and time.time() - float(session.get("nf_auth_at", 0)) > 1800:
+        session.pop("nf_uid", None); session.pop("nf_name", None); session.pop("nf_csrf", None); session.pop("nf_auth_at", None); uid=None
+    if uid:
+        try: grants=_netflix_portal_data(int(uid))
+        except Exception: grants=[]
+        return render_template_string(_NETFLIX_PORTAL_PAGE, user=session.get("nf_name", str(uid)),
+                                      bot_username=os.getenv("BOT_USERNAME", ""), grants=grants,
+                                      csrf=session.setdefault("nf_csrf", _secrets.token_urlsafe(24)),
+                                      message=session.pop("nf_message", None), result=session.pop("nf_result", None))
+    botname=os.getenv("BOT_USERNAME", "").lstrip("@")
+    if not botname:
+        return "Netflix portal setup required: set BOT_USERNAME to your Telegram bot username.", 503
+    return render_template_string(_NETFLIX_PORTAL_PAGE, user=None, bot_username=botname, grants=[], csrf="", message=None, result=None)
+
+
+@app.route("/netflix/auth", methods=["POST"])
+def netflix_portal_auth():
+    if not _telegram_login_valid(request.form):
+        return "Telegram authentication failed. Please sign in again.", 403
+    session.pop("nf_uid", None)
+    session["nf_uid"] = int(request.form["id"])
+    session["nf_auth_at"] = time.time()
+    session["nf_name"] = (request.form.get("first_name", "Customer") + " " + request.form.get("last_name", "")).strip()[:80]
+    session["nf_csrf"] = _secrets.token_urlsafe(24)
+    return redirect("/netflix")
+
+
+@app.route("/netflix/otp", methods=["POST"])
+def netflix_portal_otp():
+    uid=session.get("nf_uid")
+    if not uid or not hmac.compare_digest(str(session.get("nf_csrf", "")), str(request.form.get("csrf", ""))):
+        return "Session expired. Sign in again.", 403
+    try:
+        gid=int(request.form.get("grant_id", ""))
+        import asyncio
+        import netflix_otp
+        result=asyncio.run(netflix_otp.do_grant(int(uid), gid))
+        # Parse only the code and Netflix URL from the existing authorized grant response.
+        code_match=re.search(r"(?:Code:\s*)([0-9]{4,8})", result)
+        link_match=re.search(r"https://www\.netflix\.com/[^\s]+", result)
+        session["nf_result"]={"code":code_match.group(1) if code_match else None,
+                              "link":link_match.group(0) if link_match else None,
+                              "message":"Access checked for your verified account."}
+    except Exception:
+        session["nf_message"]="Could not retrieve the code right now. Please try again shortly."
+    return redirect("/netflix")
 
 
 sellers_web.register(app, render, render_str)

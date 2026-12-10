@@ -1,0 +1,34 @@
+NETFLIX CUSTOMER PORTAL
+=======================
+
+Changed files:
+- web.py
+- netflix_admin.py
+
+Routes:
+- /netflix                 Public customer portal (Telegram Login Widget)
+- /netflix/auth            Verifies Telegram's signed login payload
+- /netflix/otp             Retrieves OTP only for a grant owned by the verified Telegram user
+- /netflix-customers       Existing admin-only Netflix customer management page
+- /netflix-otp             Existing admin-only OTP mailbox/grant management page
+
+Required Railway variables:
+- BOT_TOKEN: existing Telegram bot token (already used by the bot)
+- BOT_USERNAME: bot username WITHOUT @ (e.g. my_shop_bot)
+- ADMIN_PASSWORD: existing owner admin password (must remain strong and private)
+- SECRET_KEY: set a long random secret; do not rely on the fallback secret
+
+Telegram setup:
+1. Open @BotFather and use /setdomain.
+2. Select the same bot whose BOT_TOKEN/BOT_USERNAME are configured.
+3. Set the exact deployed domain (hostname only, e.g. example.com; no scheme/path).
+4. Deploy the changed files to the existing project. The portal is on the same domain at /netflix.
+
+Security notes:
+- Customer login uses Telegram's signed Login Widget payload; a typed Telegram ID is not accepted.
+- OTP retrieval is tied to otp_grants.user_id and grant ID, with CSRF protection and a 30-minute portal session.
+- Customer routes are explicitly public; admin routes remain behind the existing server-side session guard.
+- The former admin /netflix page is now /netflix-customers. The admin blueprint endpoint name is preserved, so existing internal links continue to resolve.
+- Never share BOT_TOKEN, ADMIN_PASSWORD, SECRET_KEY, or mailbox credentials.
+
+Validation performed here: Python syntax compilation passed. Runtime Flask request tests could not be run in this environment because Flask is not installed here. Deploy to a staging instance first and verify Telegram domain setup before production use.
