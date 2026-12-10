@@ -13,7 +13,11 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 from web import app
 import bot
 import marketing_bot
-import cdk_bot
+try:
+    import cdk_bot
+except Exception as _e:          # the CDK bot must never stop the store bot
+    cdk_bot = None
+    logging.getLogger("run").error("cdk_bot failed to load: %r", _e)
 
 
 def run_web():
@@ -23,7 +27,11 @@ def run_web():
 if __name__ == "__main__":
     threading.Thread(target=run_web, daemon=True).start()
     marketing_bot.start()
-    cdk_bot.start()
+    if cdk_bot:
+        try:
+            cdk_bot.start()
+        except Exception as _e:
+            logging.getLogger("run").error("cdk_bot failed to start: %r", _e)
     result = bot.main()
     if inspect.iscoroutine(result):
         asyncio.run(result)

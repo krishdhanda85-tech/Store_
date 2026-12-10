@@ -22,6 +22,7 @@ OWNER_ID            your numeric Telegram ID (already used by the store)
 Buttons are coloured with Telegram's button style: green = "success", red = "danger".
 """
 import asyncio
+import functools
 import html
 import logging
 import os
@@ -36,6 +37,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
 
 import cdk_portal as P
 import netflix_otp
+import tenancy
 from provider import decrypt
 
 log = logging.getLogger("cdk_bot")
@@ -49,6 +51,18 @@ except ValueError:
 _fails = {}          # telegram id -> [timestamps] of wrong keys
 MAX_FAILS = 8        # per 10 minutes
 
+
+
+def _shop(fn):
+    """Run a blocking DB function inside the main shop's tenant context (the store needs it for every DB call)."""
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        t = tenancy.get_tenant(tenancy.MAIN_ID)
+        if t is None:
+            raise RuntimeError("main shop not found")
+        with tenancy.use(t):
+            return fn(*a, **kw)
+    return wrapper
 
 # ----------------------------------------------------------------- helpers
 def B(text, data, style=None):
@@ -83,6 +97,7 @@ _JOIN = """SELECT k.*, p.profile, p.passcode, m.id mid, m.email, m.pwd_enc, m.im
            FROM cdk_keys k JOIN cdk_profiles p ON p.id=k.profile_id JOIN otp_mails m ON m.id=p.mail_id"""
 
 
+@_shop
 def _active_key(uid):
     """Newest active key of this Telegram user (dict) or None."""
     c = P._conn()
@@ -110,6 +125,7 @@ def profile_kb():
 
 
 # ----------------------------------------------------------------- blocking DB work
+@_shop
 def _redeem(uid, uname, code):
     """-> (state, key_dict_or_None).  state: ok | again | invalid | taken | expired | nofree"""
     c = P._conn()
@@ -160,6 +176,7 @@ def _redeem(uid, uname, code):
     return state, _active_key(uid)
 
 
+@_shop
 def _otp(uid):
     """-> (state, data).  state: ok(code, link) | nokey | limit | wait(seconds) | nomail | err | empty"""
     c = P._conn()
@@ -192,6 +209,7 @@ def _otp(uid):
         c.close()
 
 
+@_shop
 def _keyrow(code):
     c = P._conn()
     try:
@@ -203,6 +221,7 @@ def _keyrow(code):
         c.close()
 
 
+@_shop
 def _setkey(code, sql):
     c = P._conn()
     try:
@@ -361,6 +380,15 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                                       if n else "Key not found.")
 
 
+async def on_error(update, ctx: ContextTypes.DEFAULT_TYPE):
+    log.error("cdk_bot handler error: %r", ctx.error, exc_info=ctx.error)
+    try:
+        if getattr(update, "effective_message", None):
+            await update.effective_message.reply_text("Something went wrong. Please try again in a minute.")
+    except Exception:
+        pass
+
+
 # ----------------------------------------------------------------- runner
 def _run():
     asyncio.set_event_loop(asyncio.new_event_loop())
@@ -373,6 +401,7 @@ def _run():
     app.add_handler(CommandHandler("revoke", cmd_revoke, filters=private))
     app.add_handler(CommandHandler("unbind", cmd_unbind, filters=private))
     app.add_handler(CallbackQueryHandler(on_button))
+    app.add_error_handler(on_error)
     app.add_handler(MessageHandler(private & filters.TEXT & ~filters.COMMAND, on_text))
     log.info("CDK bot started")
     app.run_polling(stop_signals=None, close_loop=False)
