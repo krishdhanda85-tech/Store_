@@ -1240,6 +1240,11 @@ def guard():
     if request.path.startswith("/api"):
         return None                       # API blueprint performs its own API-key authentication
     if request.endpoint in PUBLIC_ENDPOINTS:
+        if (request.endpoint or "").startswith("cdk_portal."):
+            # public key portal still needs a shop selected, otherwise every DB call raises NoTenant (HTTP 500)
+            t = tenancy.get_tenant(tenancy.MAIN_ID)
+            if t is not None:
+                g._tenant_tok = tenancy.set_current(t)
         return None
     tid = session.get("tid")
     if not session.get("ok") or not tid:
