@@ -60,12 +60,17 @@ CREATE INDEX IF NOT EXISTS cdk_keys_profile ON cdk_keys(profile_id, status, expi
 """
 
 def _migrate(c):
-    """Add the columns used for redeem tracking / one-device binding (safe to run every time)."""
-    for col in ("redeem_ip TEXT", "device_hash TEXT", "tg_id INTEGER", "tg_name TEXT"):
-        try:
-            c.execute("ALTER TABLE cdk_keys ADD COLUMN " + col)
-        except Exception:
-            pass
+    """Add columns used for redeem tracking / telegram lock / purchase tracking (safe to run every time)."""
+    for table, cols in (
+        ("cdk_keys", ("redeem_ip TEXT", "device_hash TEXT", "tg_id INTEGER", "tg_name TEXT",
+                      "buyer_id INTEGER", "bought_at TEXT", "order_ref TEXT", "pin_profile_id INTEGER")),
+        ("cdk_profiles", ("blocked_ids TEXT",)),
+    ):
+        for col in cols:
+            try:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN " + col)
+            except Exception:
+                pass
 
 
 def _conn():
@@ -134,12 +139,16 @@ def expand_rows(c, rows, note="auto"):
             if stmt.strip():
                 c.execute(stmt)
         _migrate(c)
-        base = _site_url()
+        m_uid = re.search(r"\buid\s+(\d+)", note or "")
+        m_ord = re.search(r"\b(ORD-[A-Za-z0-9]+)", note or "")
+        buyer_id = int(m_uid.group(1)) if m_uid else None
+        order_ref = m_ord.group(1) if m_ord else None
         for x in todo:
             days = max(1, int(re.search(r"\d+", x["link"]).group(0)))
             code = _new_code(c)
-            c.execute("INSERT INTO cdk_keys(code,days,otp_limit,note,created_at) VALUES(?,?,?,?,?)",
-                      (code, days, DEFAULT_OTP_LIMIT, note[:80], _now()))
+            c.execute("INSERT INTO cdk_keys(code,days,otp_limit,note,created_at,bought_at,buyer_id,order_ref) "
+                      "VALUES(?,?,?,?,?,?,?,?)",
+                      (code, days, DEFAULT_OTP_LIMIT, note[:80], _now(), _now(), buyer_id, order_ref))
             bot_u = (os.getenv("CDK_BOT_USERNAME") or "").strip().lstrip("@")
             where = f"@{bot_u}" if bot_u else "our Telegram redeem bot"
             x["link"] = (f"Netflix key ({days} days): {_fmt_key(code)}\n"
@@ -173,11 +182,24 @@ def _left_days(expires_at):
     return d.days + (1 if d.seconds else 0) if d.total_seconds() > 0 else -1
 
 
-def _free_profile(c):
-    """Active profile with the fewest ACTIVE buyers that still has a free slot (ties -> oldest)."""
+def _blocked_set(txt):
+    return {int(x) for x in re.findall(r"\d+", txt or "")}
+
+
+def _free_profile(c, uid=None, buyer_id=None, pin=None):
+    """Active profile with the fewest ACTIVE buyers that still has a free slot (ties -> oldest).
+
+    * pin      - key is fixed to this profile id (only that profile is considered)
+    * blocked  - profiles whose "don't give to" list contains the redeemer (uid) or the purchaser (buyer_id)
+    """
     now = _now()
     best = None
     for p in c.execute("SELECT * FROM cdk_profiles WHERE active=1 ORDER BY id").fetchall():
+        if pin and p["id"] != pin:
+            continue
+        bl = _blocked_set(p["blocked_ids"])
+        if (uid and uid in bl) or (buyer_id and buyer_id in bl):
+            continue
         used = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE profile_id=? AND status='used' AND expires_at>?",
                          (p["id"], now)).fetchone()[0]
         if used < p["slots"] and (best is None or used < best[1]):
@@ -185,7 +207,7 @@ def _free_profile(c):
     return best[0] if best else None
 
 
-# ====================================================================== customer portal
+# ====================================================================== admin panel
 ADMIN = r"""{% extends 'base.html' %}{% block body %}
 <h2>CDK keys</h2>
 <p class="muted">Customers redeem in the Telegram bot &middot; one profile = up to its slot count of active buyers; a slot is free again only after the buyer's days end.</p>
@@ -201,14 +223,17 @@ ADMIN = r"""{% extends 'base.html' %}{% block body %}
 </div>
 
 <div class="card"><h3>Profiles</h3><div class="scroll"><table>
-<tr><th>Mail</th><th>Profile</th><th>PIN</th><th>Buyers</th><th>Next free</th><th></th></tr>
+<tr><th>Mail</th><th>Profile</th><th>PIN</th><th>Buyers now</th><th>Max buyers</th><th>Don't give to <span class="hint">Telegram IDs</span></th><th>Next free</th><th></th></tr>
 {% for p in profiles %}<tr>
 <td>{{ p.email }}</td><td>{{ p.profile }}{% if not p.active %} <span class="muted">(off)</span>{% endif %}</td><td>{{ p.passcode or '-' }}</td>
-<td><b>{{ p.used }}/{{ p.slots }}</b></td><td>{{ p.next_free or '-' }}</td>
+<td><b>{{ p.used }}/{{ p.slots }}</b>{% for b in p.buyers %}<div class="muted" style="font-size:12px">{{ b }}</div>{% endfor %}</td>
+<td><form method="post" style="display:flex;gap:4px"><input type="hidden" name="action" value="set_slots"><input type="hidden" name="id" value="{{ p.id }}"><input name="slots" type="number" min="1" value="{{ p.slots }}" style="width:70px"><button class="sm">Save</button></form></td>
+<td><form method="post" style="display:flex;gap:4px"><input type="hidden" name="action" value="set_blocked"><input type="hidden" name="id" value="{{ p.id }}"><input name="blocked_ids" value="{{ p.blocked_ids or '' }}" placeholder="e.g. 12345, 67890" style="min-width:150px"><button class="sm">Save</button></form></td>
+<td>{{ p.next_free or '-' }}</td>
 <td style="white-space:nowrap">
 <form method="post" style="display:inline"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="{{ p.id }}"><button class="sm">{{ 'Off' if p.active else 'On' }}</button></form>
 <form method="post" style="display:inline" onsubmit="return confirm('Delete profile? Its keys stay but lose the profile.')"><input type="hidden" name="action" value="del_profile"><input type="hidden" name="id" value="{{ p.id }}"><button class="sm red">Delete</button></form>
-</td></tr>{% else %}<tr><td colspan="6">No profile yet.</td></tr>{% endfor %}
+</td></tr>{% else %}<tr><td colspan="8">No profile yet.</td></tr>{% endfor %}
 </table></div></div>
 
 <div class="card"><h3>Add profile</h3>
@@ -225,30 +250,34 @@ ADMIN = r"""{% extends 'base.html' %}{% block body %}
 <label>How many</label><input name="count" type="number" min="1" max="500" value="10">
 <label>Days per key</label><input name="days" type="number" min="1" value="{{ days }}">
 <label>OTP limit per key</label><input name="otp_limit" type="number" min="1" value="{{ otp_limit }}">
+<label>Fixed profile <span class="hint">optional</span></label><select name="pin_profile"><option value="">Auto (any free profile)</option>{% for p in profiles %}<option value="{{ p.id }}">{{ p.email }} - {{ p.profile }}</option>{% endfor %}</select>
+<label><input type="checkbox" name="start_now" value="1" style="width:auto"> Count the days from now (like a sale), not from redeem</label>
 <label>Note <span class="hint">optional (buyer / batch)</span></label><input name="note">
 <button type="submit" class="green">Generate</button></form></div>
 
 <div class="card"><h3>Redeem log <span class="muted">(latest 30)</span></h3><div class="scroll"><table>
-<tr><th>When</th><th>Key</th><th>Profile</th><th>Active till</th><th>IP</th></tr>
+<tr><th>Redeemed</th><th>Key</th><th>Profile</th><th>Telegram user</th><th>Active till</th></tr>
 {% for r in redeems %}<tr><td>{{ r.when }}</td><td>{{ r.code }}<div class="muted" style="font-size:12px">{{ r.note or '' }}</div></td>
-<td>{{ r.profile or '-' }}<div class="muted" style="font-size:12px">{{ r.email or '' }}</div></td><td>{{ r.till }}</td><td>{{ r.redeem_ip or '-' }}</td></tr>
+<td>{{ r.profile or '-' }}<div class="muted" style="font-size:12px">{{ r.email or '' }}</div></td><td>{{ r.tg_name or '-' }}<div class="muted" style="font-size:12px">{{ r.tg_id or '' }}</div></td><td>{{ r.till }}</td></tr>
 {% else %}<tr><td colspan="5">No key redeemed yet.</td></tr>{% endfor %}
 </table></div></div>
 
 <div class="card"><h3>Keys <span class="muted">({{ f }})</span></h3>
 <p><a href="?f=all">all</a> &middot; <a href="?f=new">unused</a> &middot; <a href="?f=used">active</a> &middot; <a href="?f=expired">expired</a> &middot; <a href="?f=revoked">revoked</a></p>
 <div class="scroll"><table>
-<tr><th>Key</th><th>Status</th><th>Profile</th><th>Redeemed</th><th>Ends</th><th>OTP</th><th></th></tr>
+<tr><th>Key</th><th>Status</th><th>Bought</th><th>Profile</th><th>Redeemed by</th><th>Ends</th><th>OTP</th><th></th></tr>
 {% for k in keys %}<tr>
 <td>{{ k.code }}<div class="muted" style="font-size:12px">{{ k.note or '' }}</div></td><td>{{ k.state }}</td>
-<td>{{ k.profile or '-' }}<div class="muted" style="font-size:12px">{{ k.email or '' }}</div></td>
-<td>{{ k.redeemed_ist or '-' }}</td><td>{{ (k.expires_at or '')[:10] or '-' }}</td><td>{{ k.otp_used }}/{{ k.otp_limit }}</td>
+<td>{{ k.bought_ist or '-' }}<div class="muted" style="font-size:12px">{% if k.buyer_id %}buyer {{ k.buyer_id }}{% endif %}{% if k.order_ref %} {{ k.order_ref }}{% endif %}</div></td>
+<td>{{ k.profile or '-' }}<div class="muted" style="font-size:12px">{{ k.email or '' }}{% if k.status == 'new' and k.pin_name %}pinned: {{ k.pin_name }}{% endif %}</div></td>
+<td>{{ k.tg_name or '-' }}<div class="muted" style="font-size:12px">{{ k.redeemed_ist or '' }}</div></td><td>{{ (k.expires_at or '')[:10] or '-' }}</td><td>{{ k.otp_used }}/{{ k.otp_limit }}</td>
 <td style="white-space:nowrap">
+{% if k.status == 'new' %}<form method="post" style="display:inline"><input type="hidden" name="action" value="pin_key"><input type="hidden" name="id" value="{{ k.id }}"><select name="pin_profile" style="width:auto"><option value="">Auto</option>{% for p in profiles %}<option value="{{ p.id }}">{{ p.email }} - {{ p.profile }}</option>{% endfor %}</select><button class="sm">Set</button></form>{% endif %}
 {% if k.status != 'revoked' %}<form method="post" style="display:inline" onsubmit="return confirm('Revoke this key and free its slot?')"><input type="hidden" name="action" value="revoke"><input type="hidden" name="id" value="{{ k.id }}"><button class="sm red">Revoke</button></form>{% endif %}
 {% if k.status == 'used' %}<form method="post" style="display:inline"><input type="hidden" name="action" value="reset_otp"><input type="hidden" name="id" value="{{ k.id }}"><button class="sm">Reset OTP</button></form>
-<form method="post" style="display:inline" onsubmit="return confirm('Let the buyer open this key from a new browser/phone?')"><input type="hidden" name="action" value="unbind"><input type="hidden" name="id" value="{{ k.id }}"><button class="sm">Unbind device</button></form>
+<form method="post" style="display:inline" onsubmit="return confirm('Remove the Telegram lock so another account can use this key?')"><input type="hidden" name="action" value="unbind"><input type="hidden" name="id" value="{{ k.id }}"><button class="sm">Unbind</button></form>
 <form method="post" style="display:inline"><input type="hidden" name="action" value="extend"><input type="hidden" name="id" value="{{ k.id }}"><button class="sm green">+30d</button></form>{% endif %}
-</td></tr>{% else %}<tr><td colspan="7">No keys.</td></tr>{% endfor %}
+</td></tr>{% else %}<tr><td colspan="8">No keys.</td></tr>{% endfor %}
 </table></div></div>
 {% endblock %}"""
 
@@ -268,6 +297,17 @@ def home():
                               (int(f["mail_id"]), f.get("profile", "").strip()[:60], f.get("passcode", "").strip()[:40],
                                max(1, int(f.get("slots") or DEFAULT_SLOTS)), _now()))
                     c.commit(); flash("Profile added.")
+                elif act == "set_slots":
+                    c.execute("UPDATE cdk_profiles SET slots=? WHERE id=?", (max(1, int(f["slots"])), int(f["id"]))); c.commit()
+                    flash("Max buyers updated.")
+                elif act == "set_blocked":
+                    ids = ",".join(str(i) for i in sorted(_blocked_set(f.get("blocked_ids", ""))))
+                    c.execute("UPDATE cdk_profiles SET blocked_ids=? WHERE id=?", (ids, int(f["id"]))); c.commit()
+                    flash("Blocked list saved." if ids else "Blocked list cleared.")
+                elif act == "pin_key":
+                    pin = int(f["pin_profile"]) if f.get("pin_profile") else None
+                    c.execute("UPDATE cdk_keys SET pin_profile_id=? WHERE id=? AND status='new'", (pin, int(f["id"]))); c.commit()
+                    flash("Key will use that profile." if pin else "Key set to auto profile.")
                 elif act == "toggle":
                     c.execute("UPDATE cdk_profiles SET active=1-active WHERE id=?", (int(f["id"]),)); c.commit()
                 elif act == "del_profile":
@@ -277,10 +317,12 @@ def home():
                     days = max(1, int(f.get("days") or DEFAULT_DAYS))
                     lim = max(1, int(f.get("otp_limit") or DEFAULT_OTP_LIMIT))
                     note = f.get("note", "").strip()[:80]
+                    pin = int(f["pin_profile"]) if f.get("pin_profile") else None
+                    bought = _now() if f.get("start_now") else None
                     for _ in range(n):
                         code = _new_code(c)
-                        c.execute("INSERT INTO cdk_keys(code,days,otp_limit,note,created_at) VALUES(?,?,?,?,?)",
-                                  (code, days, lim, note, _now()))
+                        c.execute("INSERT INTO cdk_keys(code,days,otp_limit,note,created_at,pin_profile_id,bought_at) "
+                                  "VALUES(?,?,?,?,?,?,?)", (code, days, lim, note, _now(), pin, bought))
                         new_keys.append(_fmt_key(code))
                     c.commit()
                 elif act == "revoke":
@@ -309,16 +351,18 @@ def home():
         for p in c.execute("""SELECT p.*, m.email FROM cdk_profiles p LEFT JOIN otp_mails m ON m.id=p.mail_id
                               ORDER BY p.id""").fetchall():
             d = dict(p)
-            act = c.execute("""SELECT expires_at FROM cdk_keys WHERE profile_id=? AND status='used' AND expires_at>?
-                               ORDER BY expires_at""", (p["id"], now)).fetchall()
+            act = c.execute("""SELECT expires_at, tg_name, tg_id FROM cdk_keys WHERE profile_id=? AND status='used'
+                               AND expires_at>? ORDER BY expires_at""", (p["id"], now)).fetchall()
             d["used"] = len(act)
+            d["buyers"] = [f"{a['tg_name'] or (a['tg_id'] or 'old key')} - till {a['expires_at'][:10]}" for a in act]
             d["next_free"] = act[0]["expires_at"][:10] if act and len(act) >= p["slots"] else ""
             profiles.append(d)
         free_slots = sum(max(0, p["slots"] - p["used"]) for p in profiles if p["active"])
 
         flt = request.args.get("f", "all")
-        rows = c.execute("""SELECT k.*, p.profile, m.email FROM cdk_keys k
+        rows = c.execute("""SELECT k.*, p.profile, m.email, pp.profile AS pin_name FROM cdk_keys k
                             LEFT JOIN cdk_profiles p ON p.id=k.profile_id LEFT JOIN otp_mails m ON m.id=p.mail_id
+                            LEFT JOIN cdk_profiles pp ON pp.id=k.pin_profile_id
                             ORDER BY k.id DESC LIMIT 400""").fetchall()
         keys = []
         for r in rows:
@@ -327,6 +371,7 @@ def home():
                           else "active" if (r["expires_at"] or "") > now else "expired")
             d["code"] = _fmt_key(r["code"])
             d["redeemed_ist"] = _ist(r["redeemed_at"]) if r["redeemed_at"] else ""
+            d["bought_ist"] = _ist(r["bought_at"]) if r["bought_at"] else ""
             if flt == "all" or (flt == "new" and d["state"] == "unused") or flt == d["state"] or \
                     (flt == "used" and d["state"] == "active"):
                 keys.append(d)

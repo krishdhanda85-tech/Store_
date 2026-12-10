@@ -111,10 +111,13 @@ def _active_key(uid):
 
 def profile_text(k):
     left = P._left_days(k["expires_at"])
+    bought = f"🛒 Bought: {esc(P._ist(k['bought_at']))}\n" if k.get("bought_at") else ""
     return ("🎬 <b>Netflix profile</b>\n\n"
             f"📧 Email: <code>{esc(k['email'])}</code>\n"
             f"👤 Profile: <b>{esc(k['profile'])}</b>\n"
             f"🔢 PIN: <code>{esc(k['passcode'])}</code>\n\n"
+            + bought +
+            f"✅ Redeemed: {esc(P._ist(k['redeemed_at']))}\n"
             f"⏳ {left} day(s) left (till {esc(P._ist(k['expires_at']))})\n"
             f"🔑 OTP used: {k['otp_used']}/{k['otp_limit']}")
 
@@ -138,11 +141,21 @@ def _redeem(uid, uname, code):
             c.rollback()
             return "invalid", None
         if k["status"] == "new":
-            p = P._free_profile(c)
+            start = datetime.utcnow()                         # admin-made keys: days start at redeem
+            if k["bought_at"]:                                # sold keys: days start at purchase
+                try:
+                    start = datetime.strptime(k["bought_at"], "%Y-%m-%d %H:%M:%S")
+                except ValueError:
+                    pass
+            exp_dt = start + timedelta(days=k["days"])
+            if exp_dt <= datetime.utcnow():
+                c.rollback()
+                return "expired", None
+            p = P._free_profile(c, uid, k["buyer_id"], k["pin_profile_id"])
             if not p:
                 c.rollback()
                 return "nofree", None
-            exp = (datetime.utcnow() + timedelta(days=k["days"])).strftime("%Y-%m-%d %H:%M:%S")
+            exp = exp_dt.strftime("%Y-%m-%d %H:%M:%S")
             c.execute("UPDATE cdk_keys SET status='used', profile_id=?, redeemed_at=?, expires_at=?, "
                       "tg_id=?, tg_name=? WHERE id=?", (p["id"], P._now(), exp, uid, uname, k["id"]))
             mail = c.execute("SELECT email FROM otp_mails WHERE id=?", (p["mail_id"],)).fetchone()
@@ -151,6 +164,8 @@ def _redeem(uid, uname, code):
                      f"Key: {P._fmt_key(code)}\nTime: {P._ist(P._now())}\n"
                      f"Buyer: {uname} (ID {uid})\n"
                      f"Profile: {p['profile']} ({mail['email'] if mail else '-'})\n"
+                     f"Bought: {P._ist(k['bought_at']) if k['bought_at'] else 'not tracked'}"
+                     f" (store user {k['buyer_id'] or '-'} {k['order_ref'] or ''})\n"
                      f"Plan: {k['days']} days - active till {P._ist(exp)}\n"
                      f"Note: {k['note'] or '-'}")
             state = "ok"
@@ -309,7 +324,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text({
         "invalid": "❌ Invalid key.",
         "taken": "❌ This key is already redeemed by another account.",
-        "expired": "❌ This key has expired.",
+        "expired": "❌ This key has expired. Days are counted from the purchase date.",
         "nofree": "No profile is free right now. Please try again later.",
     }.get(state, "Something went wrong."))
 
@@ -329,7 +344,9 @@ async def cmd_keyinfo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     await update.message.reply_text(
         f"🔑 {P._fmt_key(r['code'])}\nStatus: {r['status']}\n"
-        f"Buyer: {r.get('tg_name') or '-'} (ID {r.get('tg_id') or '-'})\n"
+        f"Bought: {P._ist(r['bought_at']) if r.get('bought_at') else '-'}"
+        f" (store user {r.get('buyer_id') or '-'} {r.get('order_ref') or ''})\n"
+        f"Redeemed by: {r.get('tg_name') or '-'} (ID {r.get('tg_id') or '-'})\n"
         f"Profile: {r.get('profile') or '-'} ({r.get('email') or '-'})\n"
         f"Redeemed: {P._ist(r['redeemed_at']) if r.get('redeemed_at') else '-'}\n"
         f"Expires: {P._ist(r['expires_at']) if r.get('expires_at') else '-'}\n"
