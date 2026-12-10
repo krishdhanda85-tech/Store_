@@ -13,7 +13,7 @@ from urllib.parse import quote
 from telegram import (Update, InlineKeyboardButton as _Btn, InlineKeyboardMarkup as Markup,
                       KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove, BotCommand)
 from telegram.constants import ParseMode
-from telegram.error import BadRequest, Forbidden, RetryAfter
+from telegram.error import BadRequest, Forbidden, RetryAfter, NetworkError, TimedOut
 from telegram.ext import (
     SimpleUpdateProcessor,
     Application, ApplicationHandlerStop, CommandHandler, CallbackQueryHandler, MessageHandler,
@@ -4806,7 +4806,8 @@ async def run_all():
         except NotImplementedError:
             pass
     running = {}      # tenant id -> (application, token hash)
-    failed = {}       # tenant id -> token hash that failed to start (do not retry until it changes)
+    failed = {}       # tenant id -> (token hash, time, retryable) of a failed start
+    RETRY_AFTER = 30  # seconds before a start that failed on a network problem is tried again
     log.info("bot manager started")
     while not stop.is_set():
         try:
@@ -4825,7 +4826,10 @@ async def run_all():
                     tenancy.set_bot_state(tid, "stopped")
             for tid, t in wanted.items():
                 tok = tenancy._hash(t.bot_token)
-                if tid in running or failed.get(tid) == tok:
+                f = failed.get(tid)
+                if tid in running:
+                    continue
+                if f and f[0] == tok and not (f[2] and time.time() - f[1] >= RETRY_AFTER):
                     continue
                 try:
                     running[tid] = (await _start_bot(t), tok)
@@ -4833,7 +4837,7 @@ async def run_all():
                     tenancy.set_bot_state(tid, "running")
                     log.info("bot of shop %s started", tid)
                 except Exception as e:
-                    failed[tid] = tok
+                    failed[tid] = (tok, time.time(), isinstance(e, (NetworkError, TimedOut, OSError)))
                     log.exception("bot of shop %s could not start", tid)
                     tenancy.set_bot_state(tid, "error", str(e))
         try:

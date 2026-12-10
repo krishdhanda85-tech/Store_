@@ -421,7 +421,7 @@ def _run():
     app.add_error_handler(on_error)
     app.add_handler(MessageHandler(private & filters.TEXT & ~filters.COMMAND, on_text))
     log.info("CDK bot started")
-    app.run_polling(stop_signals=None, close_loop=False)
+    app.run_polling(stop_signals=None, close_loop=False, bootstrap_retries=-1)
 
 
 def start():
