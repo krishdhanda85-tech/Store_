@@ -1366,6 +1366,8 @@ def _netflix_portal_data(uid):
 
 @app.route("/netflix", methods=["GET"])
 def netflix_portal():
+    # Telegram login removed: customers now use the key portal (/cdk)
+    return redirect("/cdk")
     if request.args.get("logout"):
         session.pop("nf_uid", None); session.pop("nf_name", None); session.pop("nf_csrf", None); session.pop("nf_auth_at", None)
         return redirect("/netflix")
@@ -1387,6 +1389,7 @@ def netflix_portal():
 
 @app.route("/netflix/auth", methods=["POST"])
 def netflix_portal_auth():
+    return redirect("/cdk")
     if not _telegram_login_valid(request.form):
         return "Telegram authentication failed. Please sign in again.", 403
     session.pop("nf_uid", None)
@@ -1399,6 +1402,7 @@ def netflix_portal_auth():
 
 @app.route("/netflix/otp", methods=["POST"])
 def netflix_portal_otp():
+    return redirect("/cdk")
     uid=session.get("nf_uid")
     if not uid or not hmac.compare_digest(str(session.get("nf_csrf", "")), str(request.form.get("csrf", ""))):
         return "Session expired. Sign in again.", 403
