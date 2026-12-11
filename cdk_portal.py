@@ -273,7 +273,7 @@ def _free_profile(c, uid=None, buyer_id=None, pin=None):
     for p in c.execute("SELECT * FROM cdk_profiles WHERE active=1 ORDER BY id").fetchall():
         if pin and p["id"] != pin:
             continue
-        bl = _blocked_set(p["blocked_ids"])
+        bl = _blocked_set(p["blocked_ids"]) | _blocked_set(get_setting(c, f"cdk_mail_blocked_{p['mail_id']}", ""))
         if (uid and uid in bl) or (buyer_id and buyer_id in bl):
             continue
         used = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE profile_id=? AND status='used' AND expires_at>?",
@@ -320,6 +320,10 @@ ADMIN = r"""{% extends 'base.html' %}{% block body %}
 <form method="post" style="display:inline" onsubmit="return confirm('Delete profile? Its keys stay but lose the profile.')"><input type="hidden" name="action" value="del_profile"><input type="hidden" name="id" value="{{ p.id }}"><button class="sm red">Delete</button></form>
 </td></tr>{% else %}<tr><td colspan="9">No profile yet.</td></tr>{% endfor %}
 </table></div></div>
+
+<div class="card"><h3>Mail-wise "Don't give to" <span class="hint">all profiles of that mail</span></h3>
+<p class="muted">Telegram IDs added here will never get ANY profile of that mail (redeemer or purchaser). Already redeemed keys are not changed.</p>
+{% for m in mails %}<form method="post" style="display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap"><input type="hidden" name="action" value="set_mail_blocked"><input type="hidden" name="mail_id" value="{{ m.id }}"><span style="min-width:180px">{{ m.email }}</span><input name="blocked_ids" value="{{ m.blocked or '' }}" placeholder="e.g. 12345, 67890" style="min-width:160px;flex:1"><button class="sm">Save</button></form>{% else %}<p class="muted">No mails yet.</p>{% endfor %}</div>
 
 <div class="card"><h3>Add profile</h3>
 {% if not mails %}<p class="muted">First add a mail in <b>Netflix OTP</b> page.</p>{% else %}
@@ -397,6 +401,10 @@ def home():
                     ids = ",".join(str(i) for i in sorted(_blocked_set(f.get("blocked_ids", ""))))
                     c.execute("UPDATE cdk_profiles SET blocked_ids=? WHERE id=?", (ids, int(f["id"]))); c.commit()
                     flash("Blocked list saved." if ids else "Blocked list cleared.")
+                elif act == "set_mail_blocked":
+                    ids = ",".join(str(i) for i in sorted(_blocked_set(f.get("blocked_ids", ""))))
+                    set_setting(c, f"cdk_mail_blocked_{int(f['mail_id'])}", ids)
+                    flash("Mail blocked list saved." if ids else "Mail blocked list cleared.")
                 elif act == "pin_key":
                     pin = int(f["pin_profile"]) if f.get("pin_profile") else None
                     c.execute("UPDATE cdk_keys SET pin_profile_id=? WHERE id=? AND status='new'", (pin, int(f["id"]))); c.commit()
@@ -493,7 +501,8 @@ def home():
             redeems.append(d)
         n_new = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE status='new'").fetchone()[0]
         n_act = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE status='used' AND expires_at>?", (now,)).fetchone()[0]
-        mails = c.execute("SELECT id,email FROM otp_mails ORDER BY email").fetchall()
+        mails = [dict(m, blocked=get_setting(c, f"cdk_mail_blocked_{m['id']}", ""))
+                 for m in c.execute("SELECT id,email FROM otp_mails ORDER BY email").fetchall()]
         return web.render_str(ADMIN, profiles=profiles, keys=keys, redeems=redeems, f=flt, new_keys=new_keys, mails=mails,
                               n_new=n_new, n_act=n_act, free_slots=free_slots,
                               slots=DEFAULT_SLOTS, days=DEFAULT_DAYS, otp_limit=otp_limit(c), cfg=cfg)
