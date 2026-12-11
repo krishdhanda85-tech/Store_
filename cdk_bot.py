@@ -7,7 +7,7 @@ Buyer flow
 /myprofile        -> email / profile / PIN / days left
 /otp              -> newest Netflix code from the assigned mailbox
 
-Owner commands (OWNER_ID only)
+Owner + store admins (OWNER_ID and everyone added as admin in the store bot)
 ------------------------------
 /genkey [n] [days] make n fresh one-time keys (default 1 key, 30 days)
 /keys             full record: who redeemed which key, which profile, when (paged)
@@ -333,8 +333,24 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 # ----------------------------------------------------------------- owner commands
+@_shop
+def _is_admin_id(uid):
+    """Owner, or anyone added as an admin in the store bot."""
+    if OWNER and uid == OWNER:
+        return True
+    try:
+        c = tenancy.db.conn()
+        try:
+            return bool(c.execute("SELECT 1 FROM admins WHERE user_id=?", (uid,)).fetchone())
+        finally:
+            c.close()
+    except Exception:
+        return False
+
+
 def _is_owner(update):
-    return bool(OWNER) and update.effective_user and update.effective_user.id == OWNER
+    """Name kept: now true for the owner AND the store admins."""
+    return bool(update.effective_user) and _is_admin_id(update.effective_user.id)
 
 
 async def cmd_keyinfo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -467,12 +483,12 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await _do_otp(q.message, uid)
     elif data == "x":
         await q.message.edit_text("Cancelled.")
-    elif data.startswith("kp:") and uid == OWNER:
+    elif data.startswith("kp:") and _is_admin_id(uid):
         try:
             await _show_record(q.message, max(0, int(data[3:])), edit=True)
         except ValueError:
             pass
-    elif data[:3] in ("rv:", "ub:") and uid == OWNER:
+    elif data[:3] in ("rv:", "ub:") and _is_admin_id(uid):
         code = data[3:]
         if data.startswith("rv:"):
             n = await asyncio.to_thread(_setkey, code, "UPDATE cdk_keys SET status='revoked' WHERE code=?")

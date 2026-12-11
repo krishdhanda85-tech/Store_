@@ -1,18 +1,26 @@
-"""Test purchases: orders of the Telegram IDs in the TEST_USER_IDS variable never count as sales / revenue / profit.
+"""Test purchases: orders of the Telegram IDs listed as TEST USER IDS never count as sales / revenue / profit.
 
-Railway variable:  TEST_USER_IDS = 123456789            (your own Telegram ID; several IDs: 111,222)
-The order itself is still created normally (so you can test the whole buy -> key -> redeem flow),
-it is only left out of the profit / revenue numbers.  Leave the variable empty when you are done testing.
+Set them in the web admin: /cdk-admin -> Settings -> "Test user IDs" (no Railway needed).
+The variable TEST_USER_IDS still works too; both lists are added together.
+The order itself is created normally (so you can test buy -> key -> redeem), it is only left out of the numbers.
 """
 import os
 import re
 
 
-def ids():
-    return sorted({int(x) for x in re.findall(r"\d+", os.getenv("TEST_USER_IDS", "") or "")})
+def ids(c=None):
+    found = set(int(x) for x in re.findall(r"\d+", os.getenv("TEST_USER_IDS", "") or ""))
+    if c is not None:
+        try:
+            r = c.execute("SELECT value FROM settings WHERE key='test_user_ids'").fetchone()
+            if r and r[0]:
+                found |= set(int(x) for x in re.findall(r"\d+", str(r[0])))
+        except Exception:
+            pass
+    return sorted(found)
 
 
-def not_in(col="user_id"):
-    """SQL fragment ' AND <col> NOT IN (...)' (empty when no test IDs are set). IDs are integers only."""
-    x = ids()
+def not_in(col="user_id", c=None):
+    """SQL fragment ' AND <col> NOT IN (...)' (empty when there are no test IDs). IDs are integers only."""
+    x = ids(c)
     return f" AND {col} NOT IN ({','.join(str(i) for i in x)})" if x else ""

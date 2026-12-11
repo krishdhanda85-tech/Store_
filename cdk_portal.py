@@ -31,8 +31,11 @@ admin_bp = Blueprint("cdk_admin", __name__)
 
 OTP_COOLDOWN = 8            # seconds between two OTP tries of one key
 DEFAULT_DAYS = 30
-DEFAULT_SLOTS = 2
-DEFAULT_OTP_LIMIT = 30      # OTP reads allowed per key (only successful reads count)
+DEFAULT_SLOTS = 1
+try:
+    DEFAULT_OTP_LIMIT = max(1, int(os.getenv("CDK_OTP_LIMIT", "1") or 1))   # OTPs one key may get (default 1)
+except ValueError:
+    DEFAULT_OTP_LIMIT = 1       # only successful reads count
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cdk_profiles(
@@ -80,6 +83,34 @@ def _conn():
     return c
 
 
+# ---- settings kept in the shop DB (editable in /cdk-admin -> Settings, no Railway needed) -------------
+def get_setting(c, key, default=""):
+    try:
+        r = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return r[0] if r and r[0] is not None else default
+    except Exception:
+        return default
+
+
+def set_setting(c, key, value):
+    c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+              (key, str(value)))
+    c.commit()
+
+
+def otp_limit(c):
+    """OTPs one NEW key may get: web setting, else CDK_OTP_LIMIT variable, else 1."""
+    try:
+        return max(1, int(get_setting(c, "cdk_otp_limit", "") or DEFAULT_OTP_LIMIT))
+    except ValueError:
+        return DEFAULT_OTP_LIMIT
+
+
+def one_per_profile(c):
+    """Hard rule (default ON): a profile never has more than ONE active buyer, whatever its 'max buyers' says."""
+    return str(get_setting(c, "cdk_one_per_profile", "1")) != "0"
+
+
 def _ist(utc_str):
     """'2026-12-10 16:34:00' (UTC) -> '10 Dec 2026, 10:04 PM IST'."""
     try:
@@ -101,17 +132,37 @@ def _owner_target():
     return token, owner
 
 
+def _admin_ids():
+    """Telegram IDs of every store admin (read in the caller's shop context)."""
+    try:
+        import tenancy
+        c = tenancy.db.conn()
+        try:
+            return {int(r[0]) for r in c.execute("SELECT user_id FROM admins").fetchall()}
+        finally:
+            c.close()
+    except Exception:
+        return set()
+
+
 def _notify_admin(text):
-    """Best-effort Telegram message to the shop owner; never blocks or breaks a redeem."""
+    """Best-effort Telegram message to the owner AND all store admins; never blocks or breaks a redeem."""
     token, owner = _owner_target()
-    if not (token and owner):
+    if not token:
+        return
+    targets = ({owner} if owner else set()) | _admin_ids()      # read here, in the request thread
+    if not targets:
         return
 
     def _send():
         try:
             import requests
-            requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                          json={"chat_id": owner, "text": text}, timeout=8)
+            for chat in targets:
+                try:
+                    requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                                  json={"chat_id": chat, "text": text}, timeout=8)
+                except Exception:
+                    pass
         except Exception:
             pass
     threading.Thread(target=_send, daemon=True).start()
@@ -152,7 +203,7 @@ def expand_rows(c, rows, note="auto"):
             code = _new_code(c)
             c.execute("INSERT INTO cdk_keys(code,days,otp_limit,note,created_at,bought_at,buyer_id,order_ref,pin_profile_id) "
                       "VALUES(?,?,?,?,?,?,?,?,?)",
-                      (code, days, DEFAULT_OTP_LIMIT, note[:80], _now(), _now(), buyer_id, order_ref, pin))
+                      (code, days, otp_limit(c), note[:80], _now(), _now(), buyer_id, order_ref, pin))
             bot_u = (os.getenv("CDK_BOT_USERNAME") or "").strip().lstrip("@")
             where = f"@{bot_u}" if bot_u else "our Telegram redeem bot"
             x["link"] = (f"Netflix key ({days} days): {_fmt_key(code)}\n"
@@ -192,7 +243,7 @@ def generate_keys(c, n, days=DEFAULT_DAYS, note="bot"):
     for _ in range(max(1, int(n))):
         code = _new_code(c)
         c.execute("INSERT INTO cdk_keys(code,days,otp_limit,note,created_at) VALUES(?,?,?,?,?)",
-                  (code, days, DEFAULT_OTP_LIMIT, note[:80], _now()))
+                  (code, days, otp_limit(c), note[:80], _now()))
         out.append(_fmt_key(code))
     c.commit()
     return out
@@ -218,6 +269,7 @@ def _free_profile(c, uid=None, buyer_id=None, pin=None):
     """
     now = _now()
     best = None
+    one = one_per_profile(c)
     for p in c.execute("SELECT * FROM cdk_profiles WHERE active=1 ORDER BY id").fetchall():
         if pin and p["id"] != pin:
             continue
@@ -226,7 +278,8 @@ def _free_profile(c, uid=None, buyer_id=None, pin=None):
             continue
         used = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE profile_id=? AND status='used' AND expires_at>?",
                          (p["id"], now)).fetchone()[0]
-        if used < p["slots"] and (best is None or used < best[1]):
+        cap = 1 if one else p["slots"]
+        if used < cap and (best is None or used < best[1]):
             best = (p, used)
     return best[0] if best else None
 
@@ -246,11 +299,18 @@ ADMIN = r"""{% extends 'base.html' %}{% block body %}
 <div class="card" style="text-align:center;padding:10px"><div class="muted">Free slots</div><b style="font-size:20px">{{ free_slots }}</b></div>
 </div>
 
+<div class="card"><h3>Settings</h3>
+<form method="post"><input type="hidden" name="action" value="save_settings">
+<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="one" value="1" style="width:auto" {{ 'checked' if cfg.one }}> One buyer per profile (hard rule - a profile never gets a 2nd active buyer)</label>
+<label>OTPs one new key can get <span class="hint">only for keys made from now</span></label><input name="otp_limit" type="number" min="1" value="{{ cfg.otp_limit }}">
+<label>Test user IDs <span class="hint">Telegram IDs, comma separated - their orders do not count in profit / revenue</span></label><input name="test_ids" value="{{ cfg.test_ids }}" placeholder="e.g. 123456789">
+<button type="submit" class="green">Save settings</button></form></div>
+
 <div class="card"><h3>Profiles</h3><div class="scroll"><table>
 <tr><th>Mail</th><th>Profile</th><th>PIN</th><th>Buyers now</th><th>Max buyers</th><th>Don't give to <span class="hint">Telegram IDs</span></th><th>Next free</th><th>Stock line <span class="hint">1 key for this profile</span></th><th></th></tr>
 {% for p in profiles %}<tr>
 <td>{{ p.email }}</td><td>{{ p.profile }}{% if not p.active %} <span class="muted">(off)</span>{% endif %}</td><td>{{ p.passcode or '-' }}</td>
-<td><b>{{ p.used }}/{{ p.slots }}</b>{% for b in p.buyers %}<div class="muted" style="font-size:12px">{{ b }}</div>{% endfor %}</td>
+<td><b>{{ p.used }}/{{ p.cap }}</b>{% for b in p.buyers %}<div class="muted" style="font-size:12px">{{ b }}</div>{% endfor %}</td>
 <td><form method="post" style="display:flex;gap:4px"><input type="hidden" name="action" value="set_slots"><input type="hidden" name="id" value="{{ p.id }}"><input name="slots" type="number" min="1" value="{{ p.slots }}" style="width:70px"><button class="sm">Save</button></form></td>
 <td><form method="post" style="display:flex;gap:4px"><input type="hidden" name="action" value="set_blocked"><input type="hidden" name="id" value="{{ p.id }}"><input name="blocked_ids" value="{{ p.blocked_ids or '' }}" placeholder="e.g. 12345, 67890" style="min-width:150px"><button class="sm">Save</button></form></td>
 <td>{{ p.next_free or '-' }}</td>
@@ -348,7 +408,7 @@ def home():
                 elif act == "gen":
                     n = max(1, min(500, int(f.get("count") or 1)))
                     days = max(1, int(f.get("days") or DEFAULT_DAYS))
-                    lim = max(1, int(f.get("otp_limit") or DEFAULT_OTP_LIMIT))
+                    lim = max(1, int(f.get("otp_limit") or otp_limit(c)))
                     note = f.get("note", "").strip()[:80]
                     pin = int(f["pin_profile"]) if f.get("pin_profile") else None
                     bought = _now() if f.get("start_now") else None
@@ -358,6 +418,12 @@ def home():
                                   "VALUES(?,?,?,?,?,?,?)", (code, days, lim, note, _now(), pin, bought))
                         new_keys.append(_fmt_key(code))
                     c.commit()
+                elif act == "save_settings":
+                    ids = ", ".join(str(i) for i in sorted({int(x) for x in re.findall(r"\d+", f.get("test_ids", ""))}))
+                    set_setting(c, "test_user_ids", ids)
+                    set_setting(c, "cdk_otp_limit", max(1, int(f.get("otp_limit") or 1)))
+                    set_setting(c, "cdk_one_per_profile", "1" if f.get("one") else "0")
+                    flash("Settings saved.")
                 elif act == "wipe_keys":
                     if f.get("confirm", "").strip() != "DELETE":
                         flash("Nothing deleted - type DELETE in the box to confirm.", "err")
@@ -395,9 +461,12 @@ def home():
                                AND expires_at>? ORDER BY expires_at""", (p["id"], now)).fetchall()
             d["used"] = len(act)
             d["buyers"] = [f"{a['tg_name'] or (a['tg_id'] or 'old key')} - till {a['expires_at'][:10]}" for a in act]
-            d["next_free"] = act[0]["expires_at"][:10] if act and len(act) >= p["slots"] else ""
+            d["cap"] = 1 if one_per_profile(c) else p["slots"]
+            d["next_free"] = act[0]["expires_at"][:10] if act and len(act) >= d["cap"] else ""
             profiles.append(d)
-        free_slots = sum(max(0, p["slots"] - p["used"]) for p in profiles if p["active"])
+        free_slots = sum(max(0, p["cap"] - p["used"]) for p in profiles if p["active"])
+        cfg = {"test_ids": get_setting(c, "test_user_ids", ""), "otp_limit": otp_limit(c),
+               "one": one_per_profile(c)}
 
         flt = request.args.get("f", "all")
         rows = c.execute("""SELECT k.*, p.profile, m.email, pp.profile AS pin_name FROM cdk_keys k
@@ -427,7 +496,7 @@ def home():
         mails = c.execute("SELECT id,email FROM otp_mails ORDER BY email").fetchall()
         return web.render_str(ADMIN, profiles=profiles, keys=keys, redeems=redeems, f=flt, new_keys=new_keys, mails=mails,
                               n_new=n_new, n_act=n_act, free_slots=free_slots,
-                              slots=DEFAULT_SLOTS, days=DEFAULT_DAYS, otp_limit=DEFAULT_OTP_LIMIT)
+                              slots=DEFAULT_SLOTS, days=DEFAULT_DAYS, otp_limit=otp_limit(c), cfg=cfg)
     finally:
         c.close()
 

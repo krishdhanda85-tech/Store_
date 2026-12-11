@@ -471,8 +471,8 @@ class Database(GrowthMixin):
 
     def payment_stats(self):
         import testmode
-        ex=testmode.not_in("user_id")          # TEST_USER_IDS orders stay out of paid / revenue
         c=self.conn()
+        ex=testmode.not_in("user_id", c)       # test user IDs (web admin / TEST_USER_IDS) stay out of paid / revenue
         r=c.execute(f"""SELECT COUNT(*) total,
         SUM(status='paid'{ex}) paid,SUM(status='pending') pending,SUM(status='failed') failed,
         COALESCE(SUM(CASE WHEN status='paid'{ex} THEN amount ELSE 0 END),0) revenue FROM orders""").fetchone()

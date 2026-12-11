@@ -1576,7 +1576,11 @@ SELECT s.*, p.name pname, s.uc ucost FROM s
 LEFT JOIN products p ON p.id = s.product_id
 ) """
 import testmode as _testmode
-_SALES = _SALES.replace("{TEST_EXCL}", _testmode.not_in("user_id"))      # test IDs (TEST_USER_IDS) stay out of profit
+
+
+def _sales_sql(c):
+    """_SALES for this connection: orders of the test user IDs (web admin / TEST_USER_IDS) stay out of profit."""
+    return _SALES.replace("{TEST_EXCL}", _testmode.not_in("user_id", c))
 
 
 def _since(rng):
@@ -1601,7 +1605,7 @@ def dashboard_data(rng, dfrom=None, dto=None):
     try:
         d = {}
         src = {r["src"]: dict(r) for r in c.execute(
-            _SALES + "SELECT src, COUNT(*) n, COALESCE(SUM(q),0) units, COALESCE(SUM(a),0) rev, "
+            _sales_sql(c) + "SELECT src, COUNT(*) n, COALESCE(SUM(q),0) units, COALESCE(SUM(a),0) rev, "
             "COALESCE(SUM(q*COALESCE(ucost,0)),0) cost, "
             "COALESCE(SUM(CASE WHEN ucost IS NULL THEN 1 ELSE 0 END),0) nocost FROM x" + w + " GROUP BY src", a)}
         for k in ("bot", "api"):
@@ -1626,7 +1630,7 @@ def dashboard_data(rng, dfrom=None, dto=None):
         d["margin"] = (d["profit"] / d["rev"] * 100) if d["rev"] else 0.0
 
         d["top"] = [dict(r) for r in c.execute(
-            _SALES + "SELECT product_id, COALESCE(MAX(pname), 'Deleted product') name, COALESCE(SUM(q),0) units, "
+            _sales_sql(c) + "SELECT product_id, COALESCE(MAX(pname), 'Deleted product') name, COALESCE(SUM(q),0) units, "
             "SUM(a) rev, SUM(a - q*COALESCE(ucost,0)) profit FROM x" + w +
             " GROUP BY product_id ORDER BY rev DESC LIMIT 5", a)]
 
@@ -1642,7 +1646,7 @@ def dashboard_data(rng, dfrom=None, dto=None):
         cend = (cstart + timedelta(days=ndays)).isoformat()
         start_c = cstart.isoformat()
         got = {r["d"]: r for r in c.execute(
-            _SALES + "SELECT substr(ts,1,10) d, SUM(a) rev, SUM(a - q*COALESCE(ucost,0)) profit FROM x "
+            _sales_sql(c) + "SELECT substr(ts,1,10) d, SUM(a) rev, SUM(a - q*COALESCE(ucost,0)) profit FROM x "
             "WHERE ts >= ? AND ts < ? GROUP BY d", (start_c, cend))}
         try:
             import profit_plus as _pp2
@@ -1680,7 +1684,7 @@ def dashboard_data(rng, dfrom=None, dto=None):
             x["h"] = round(x["n"] / mxc * 100, 1)
         d["cust_total"] = sum(x["n"] for x in d["cust_days"])
         cols = ["#5b6cf0", "#f0457a", "#2fc9b0", "#f7a928", "#8a63f0", "#3aa0f0"]
-        pr_ = [dict(r) for r in c.execute(_SALES + "SELECT COALESCE(MAX(pname), 'Deleted product') name, COALESCE(SUM(q),0) units FROM x" + w + " GROUP BY product_id ORDER BY units DESC LIMIT 6", a)]
+        pr_ = [dict(r) for r in c.execute(_sales_sql(c) + "SELECT COALESCE(MAX(pname), 'Deleted product') name, COALESCE(SUM(q),0) units FROM x" + w + " GROUP BY product_id ORDER BY units DESC LIMIT 6", a)]
         tot = sum(x["units"] for x in pr_) or 1
         acc, parts = 0.0, []
         for i, x in enumerate(pr_):

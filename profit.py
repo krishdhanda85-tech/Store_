@@ -150,7 +150,7 @@ def _sales_cte(c):
     api = "api_reseller_orders" in _tables(c)
     sql = ("WITH x AS (SELECT o.id oid, o.product_id, o.quantity q, o.amount a, o.unit_price up, "
            "COALESCE(o.paid_at, o.created_at) ts, 'bot' src, o.unit_cost uc FROM orders o WHERE o.status='paid'"
-           + testmode.not_in("o.user_id"))
+           + testmode.not_in("o.user_id", c))
     if api:
         sql += (" UNION ALL SELECT id, product_id, quantity, amount, unit_price, created_at, 'api', unit_cost "
                 "FROM api_reseller_orders WHERE status='paid'")
