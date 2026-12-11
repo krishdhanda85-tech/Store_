@@ -9,6 +9,8 @@ reseller API) is covered without touching those code paths.  Safe to call on eve
 """
 from datetime import datetime, timedelta, timezone
 
+import testmode
+
 RANGES = [("today", "Today"), ("yesterday", "Yesterday"), ("day_before", "2 days ago"),
           ("7d", "7 days"), ("30d", "30 days"), ("all", "All time")]
 
@@ -147,7 +149,8 @@ def since(rng):
 def _sales_cte(c):
     api = "api_reseller_orders" in _tables(c)
     sql = ("WITH x AS (SELECT o.id oid, o.product_id, o.quantity q, o.amount a, o.unit_price up, "
-           "COALESCE(o.paid_at, o.created_at) ts, 'bot' src, o.unit_cost uc FROM orders o WHERE o.status='paid'")
+           "COALESCE(o.paid_at, o.created_at) ts, 'bot' src, o.unit_cost uc FROM orders o WHERE o.status='paid'"
+           + testmode.not_in("o.user_id"))
     if api:
         sql += (" UNION ALL SELECT id, product_id, quantity, amount, unit_price, created_at, 'api', unit_cost "
                 "FROM api_reseller_orders WHERE status='paid'")

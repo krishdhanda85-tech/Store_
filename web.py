@@ -1568,13 +1568,15 @@ RANGES = [("today", "Today"), ("yesterday", "Yesterday"), ("day_before", "2 days
 # paid sales from the bot and from the reseller API, with the cost per item
 # (product cost price, else the provider cost for API-linked products)
 _SALES = """WITH s AS (
-SELECT product_id, quantity q, amount a, COALESCE(paid_at, created_at) ts, 'bot' src, unit_cost uc FROM orders WHERE status='paid'
+SELECT product_id, quantity q, amount a, COALESCE(paid_at, created_at) ts, 'bot' src, unit_cost uc FROM orders WHERE status='paid'{TEST_EXCL}
 UNION ALL
 SELECT product_id, quantity, amount, created_at, 'api', unit_cost FROM api_reseller_orders WHERE status='paid'
 ), x AS (
 SELECT s.*, p.name pname, s.uc ucost FROM s
 LEFT JOIN products p ON p.id = s.product_id
 ) """
+import testmode as _testmode
+_SALES = _SALES.replace("{TEST_EXCL}", _testmode.not_in("user_id"))      # test IDs (TEST_USER_IDS) stay out of profit
 
 
 def _since(rng):

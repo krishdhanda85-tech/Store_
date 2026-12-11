@@ -2,13 +2,15 @@
 
 Buyer flow
 ----------
-/start            -> "send your 12-digit key"
-<12-digit key>    -> key is bound to a free profile and LOCKED to this Telegram ID
+/start            -> "send your 12-character key"
+<12-char key>     -> key is bound to a free profile and LOCKED to this Telegram ID
 /myprofile        -> email / profile / PIN / days left
 /otp              -> newest Netflix code from the assigned mailbox
 
 Owner commands (OWNER_ID only)
 ------------------------------
+/genkey [n] [days] make n fresh one-time keys (default 1 key, 30 days)
+/keys             full record: who redeemed which key, which profile, when (paged)
 /keyinfo <key>    status, buyer, profile, expiry
 /revoke  <key>    revoke the key and free its slot (asks to confirm)
 /unbind  <key>    remove the Telegram lock so another account can use the key (asks to confirm)
@@ -86,7 +88,8 @@ def _fail(uid):
 
 
 def _digits(text):
-    return "".join(ch for ch in (text or "") if ch.isdigit())
+    """Kept under the old name: keys are now letters + digits (old all-digit keys still work)."""
+    return P._norm(text)
 
 
 def _name(u):
@@ -251,7 +254,7 @@ def _setkey(code, sql):
 async def _send_profile(msg, uid, edit=False):
     k = await asyncio.to_thread(_active_key, uid)
     if not k:
-        text, kb = "You have no active key. Send your 12-digit key.", None
+        text, kb = "You have no active key. Send your 12-character key.", None
     else:
         text, kb = profile_text(k), profile_kb()
     if edit:
@@ -268,7 +271,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if await asyncio.to_thread(_active_key, uid):
         await _send_profile(update.message, uid)
     else:
-        await update.message.reply_text("🎬 Send your 12-digit Netflix key.\nExample: 0000-0000-0000")
+        await update.message.reply_text("🎬 Send your 12-character Netflix key.\nExample: K7MQ-X2WD-9PHT")
 
 
 async def cmd_profile(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -287,7 +290,7 @@ async def _do_otp(msg, uid):
                              reply_markup=InlineKeyboardMarkup([[B("🔑 Get OTP again", "otp", "success")]]))
         return
     text = {
-        "nokey": "You have no active key. Send your 12-digit key.",
+        "nokey": "You have no active key. Send your 12-character key.",
         "limit": "OTP limit finished for this key.",
         "nomail": "Mail is not set up correctly. Try again later.",
         "err": "Could not check the mail right now. Try again in a minute.",
@@ -311,7 +314,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     code = _digits(update.message.text)
     if len(code) != 12:
         _fail(u.id)
-        await update.message.reply_text("Key must be 12 digits. Example: 0000-0000-0000")
+        await update.message.reply_text("Key must be 12 characters. Example: K7MQ-X2WD-9PHT")
         return
     state, k = await asyncio.to_thread(_redeem, u.id, _name(u), code)
     if state in ("ok", "again"):
@@ -340,7 +343,7 @@ async def cmd_keyinfo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     code = _digits(" ".join(ctx.args))
     r = await asyncio.to_thread(_keyrow, code) if len(code) == 12 else None
     if not r:
-        await update.message.reply_text("Usage: /keyinfo 123456789012 (key not found or wrong format)")
+        await update.message.reply_text("Usage: /keyinfo K7MQX2WD9PHT (key not found or wrong format)")
         return
     await update.message.reply_text(
         f"🔑 {P._fmt_key(r['code'])}\nStatus: {r['status']}\n"
@@ -353,12 +356,91 @@ async def cmd_keyinfo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"OTP: {r['otp_used']}/{r['otp_limit']}")
 
 
+@_shop
+def _generate(n, days, by):
+    c = P._conn()
+    try:
+        return P.generate_keys(c, n, days, f"bot /genkey by {by}")
+    finally:
+        c.close()
+
+
+async def cmd_genkey(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """/genkey [count] [days]  -> fresh one-time keys (days start when the buyer redeems)."""
+    if not _is_owner(update):
+        return
+    try:
+        n = min(100, max(1, int(ctx.args[0]))) if ctx.args else 1
+        days = min(365, max(1, int(ctx.args[1]))) if len(ctx.args) > 1 else P.DEFAULT_DAYS
+    except ValueError:
+        await update.message.reply_text("Usage: /genkey [how many] [days]\nExample: /genkey 5 30")
+        return
+    keys = await asyncio.to_thread(_generate, n, days, update.effective_user.id)
+    await update.message.reply_text(f"🔑 <b>{len(keys)} key(s) · {days} days</b>\n\n"
+                                    + "\n".join(f"<code>{k}</code>" for k in keys), parse_mode=ParseMode.HTML)
+
+
+PAGE = 8
+
+
+@_shop
+def _record(page):
+    """-> (text, has_next).  Newest redeems first, then a count of unused keys."""
+    c = P._conn()
+    try:
+        now = P._now()
+        n_new = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE status='new'").fetchone()[0]
+        n_act = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE status='used' AND expires_at>?", (now,)).fetchone()[0]
+        n_all = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE status IN ('used','revoked') AND redeemed_at IS NOT NULL"
+                          ).fetchone()[0]
+        rows = c.execute("""SELECT k.*, p.profile, m.email FROM cdk_keys k
+                            LEFT JOIN cdk_profiles p ON p.id=k.profile_id LEFT JOIN otp_mails m ON m.id=p.mail_id
+                            WHERE k.redeemed_at IS NOT NULL ORDER BY k.redeemed_at DESC LIMIT ? OFFSET ?""",
+                         (PAGE + 1, page * PAGE)).fetchall()
+    finally:
+        c.close()
+    out = [f"📋 <b>Key record</b>  ·  unused {n_new}  ·  active {n_act}  ·  redeemed {n_all}\n"]
+    for r in rows[:PAGE]:
+        state = ("revoked" if r["status"] == "revoked" else "active" if (r["expires_at"] or "") > now else "expired")
+        out.append(f"🔑 <code>{P._fmt_key(r['code'])}</code> · {state}\n"
+                   f"👤 {esc(r['tg_name'])} (<code>{esc(r['tg_id'])}</code>)\n"
+                   f"🎬 {esc(r['profile'])} ({esc(r['email'])})\n"
+                   f"🕒 {esc(P._ist(r['redeemed_at']))} → {esc(P._ist(r['expires_at'])[:11])}"
+                   + (f"\n🛒 bought {esc(P._ist(r['bought_at']))} · store user <code>{esc(r['buyer_id'])}</code> {esc(r['order_ref'] or '')}"
+                      if r["bought_at"] else ""))
+    if not rows:
+        out.append("No key redeemed yet.")
+    return "\n\n".join(out), len(rows) > PAGE
+
+
+async def _show_record(msg, page, edit=False):
+    text, more = await asyncio.to_thread(_record, page)
+    nav = []
+    if page > 0:
+        nav.append(B("⬅️ Newer", f"kp:{page - 1}"))
+    if more:
+        nav.append(B("Older ➡️", f"kp:{page + 1}"))
+    kb = InlineKeyboardMarkup([nav]) if nav else None
+    if edit:
+        try:
+            await msg.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        except Exception:
+            return
+    await msg.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+
+
+async def cmd_keys(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if _is_owner(update):
+        await _show_record(update.message, 0)
+
+
 async def _confirm(update, ctx, prefix, verb):
     if not _is_owner(update):
         return
     code = _digits(" ".join(ctx.args))
     if len(code) != 12:
-        await update.message.reply_text(f"Usage: /{verb} 123456789012")
+        await update.message.reply_text(f"Usage: /{verb} K7MQX2WD9PHT")
         return
     await update.message.reply_text(
         f"{verb.capitalize()} key {P._fmt_key(code)}?",
@@ -385,6 +467,11 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await _do_otp(q.message, uid)
     elif data == "x":
         await q.message.edit_text("Cancelled.")
+    elif data.startswith("kp:") and uid == OWNER:
+        try:
+            await _show_record(q.message, max(0, int(data[3:])), edit=True)
+        except ValueError:
+            pass
     elif data[:3] in ("rv:", "ub:") and uid == OWNER:
         code = data[3:]
         if data.startswith("rv:"):
@@ -415,6 +502,8 @@ def _run():
     app.add_handler(CommandHandler("myprofile", cmd_profile, filters=private))
     app.add_handler(CommandHandler("otp", cmd_otp, filters=private))
     app.add_handler(CommandHandler("keyinfo", cmd_keyinfo, filters=private))
+    app.add_handler(CommandHandler("genkey", cmd_genkey, filters=private))
+    app.add_handler(CommandHandler("keys", cmd_keys, filters=private))
     app.add_handler(CommandHandler("revoke", cmd_revoke, filters=private))
     app.add_handler(CommandHandler("unbind", cmd_unbind, filters=private))
     app.add_handler(CallbackQueryHandler(on_button))

@@ -3,8 +3,8 @@
 Flow
 ----
 1. Admin panel (/cdk-admin): add profiles (mail from "Netflix OTP" mails + profile name + passcode + slots)
-   and generate 12-digit keys (each key = N days, default 30).
-2. Customer opens /cdk, enters the 12-digit key.  The key is bound to a free profile:
+   and generate 12-character keys (letters + digits) (each key = N days, default 30).
+2. Customer opens /cdk, sends the 12-character key to the Telegram redeem bot.  The key is bound to a free profile:
    a profile can hold at most `slots` (default 2) ACTIVE buyers.  A slot is free again only when that buyer's
    days are over (or the admin revokes the key), so a profile is never handed to a 3rd buyer inside the window.
 3. Customer sees mail + profile + passcode and a "Send OTP" button -> the assigned mailbox is read over IMAP
@@ -132,7 +132,7 @@ def expand_rows(c, rows, note="auto"):
     """
     out = [{"id": r["id"], "link": r["link"]} for r in rows]
     try:
-        todo = [x for x in out if re.match(r"^\s*CDK\s*:\s*\d+\s*$", x["link"] or "", re.I)]
+        todo = [x for x in out if re.match(r"^\s*CDK\s*:\s*\d+\s*(?:@\s*\d+\s*)?$", x["link"] or "", re.I)]
         if not todo:
             return out
         for stmt in SCHEMA.split(";"):
@@ -144,11 +144,15 @@ def expand_rows(c, rows, note="auto"):
         buyer_id = int(m_uid.group(1)) if m_uid else None
         order_ref = m_ord.group(1) if m_ord else None
         for x in todo:
-            days = max(1, int(re.search(r"\d+", x["link"]).group(0)))
+            nums = re.findall(r"\d+", x["link"])
+            days = max(1, int(nums[0]))
+            pin = int(nums[1]) if len(nums) > 1 else None          # CDK:30@5 -> this key is fixed to profile 5
+            if pin and not c.execute("SELECT 1 FROM cdk_profiles WHERE id=?", (pin,)).fetchone():
+                pin = None
             code = _new_code(c)
-            c.execute("INSERT INTO cdk_keys(code,days,otp_limit,note,created_at,bought_at,buyer_id,order_ref) "
-                      "VALUES(?,?,?,?,?,?,?,?)",
-                      (code, days, DEFAULT_OTP_LIMIT, note[:80], _now(), _now(), buyer_id, order_ref))
+            c.execute("INSERT INTO cdk_keys(code,days,otp_limit,note,created_at,bought_at,buyer_id,order_ref,pin_profile_id) "
+                      "VALUES(?,?,?,?,?,?,?,?,?)",
+                      (code, days, DEFAULT_OTP_LIMIT, note[:80], _now(), _now(), buyer_id, order_ref, pin))
             bot_u = (os.getenv("CDK_BOT_USERNAME") or "").strip().lstrip("@")
             where = f"@{bot_u}" if bot_u else "our Telegram redeem bot"
             x["link"] = (f"Netflix key ({days} days): {_fmt_key(code)}\n"
@@ -167,11 +171,31 @@ def _fmt_key(code):
     return f"{code[:4]}-{code[4:8]}-{code[8:]}"
 
 
+ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"     # letters + digits, without 0/O/1/I (easy to read and type)
+
+
+def _norm(raw):
+    """User input -> canonical key: only letters/digits, upper case ('k7mq-x2wd-9pht' -> 'K7MQX2WD9PHT')."""
+    return re.sub(r"[^A-Za-z0-9]", "", raw or "").upper()
+
+
 def _new_code(c):
     while True:
-        code = f"{secrets.randbelow(10 ** 12):012d}"
+        code = "".join(secrets.choice(ALPHABET) for _ in range(12))
         if not c.execute("SELECT 1 FROM cdk_keys WHERE code=?", (code,)).fetchone():
             return code
+
+
+def generate_keys(c, n, days=DEFAULT_DAYS, note="bot"):
+    """n fresh one-time keys (days count from redeem). Returns ['XXXX-XXXX-XXXX', ...]."""
+    out = []
+    for _ in range(max(1, int(n))):
+        code = _new_code(c)
+        c.execute("INSERT INTO cdk_keys(code,days,otp_limit,note,created_at) VALUES(?,?,?,?,?)",
+                  (code, days, DEFAULT_OTP_LIMIT, note[:80], _now()))
+        out.append(_fmt_key(code))
+    c.commit()
+    return out
 
 
 def _left_days(expires_at):
@@ -223,17 +247,18 @@ ADMIN = r"""{% extends 'base.html' %}{% block body %}
 </div>
 
 <div class="card"><h3>Profiles</h3><div class="scroll"><table>
-<tr><th>Mail</th><th>Profile</th><th>PIN</th><th>Buyers now</th><th>Max buyers</th><th>Don't give to <span class="hint">Telegram IDs</span></th><th>Next free</th><th></th></tr>
+<tr><th>Mail</th><th>Profile</th><th>PIN</th><th>Buyers now</th><th>Max buyers</th><th>Don't give to <span class="hint">Telegram IDs</span></th><th>Next free</th><th>Stock line <span class="hint">1 key for this profile</span></th><th></th></tr>
 {% for p in profiles %}<tr>
 <td>{{ p.email }}</td><td>{{ p.profile }}{% if not p.active %} <span class="muted">(off)</span>{% endif %}</td><td>{{ p.passcode or '-' }}</td>
 <td><b>{{ p.used }}/{{ p.slots }}</b>{% for b in p.buyers %}<div class="muted" style="font-size:12px">{{ b }}</div>{% endfor %}</td>
 <td><form method="post" style="display:flex;gap:4px"><input type="hidden" name="action" value="set_slots"><input type="hidden" name="id" value="{{ p.id }}"><input name="slots" type="number" min="1" value="{{ p.slots }}" style="width:70px"><button class="sm">Save</button></form></td>
 <td><form method="post" style="display:flex;gap:4px"><input type="hidden" name="action" value="set_blocked"><input type="hidden" name="id" value="{{ p.id }}"><input name="blocked_ids" value="{{ p.blocked_ids or '' }}" placeholder="e.g. 12345, 67890" style="min-width:150px"><button class="sm">Save</button></form></td>
 <td>{{ p.next_free or '-' }}</td>
+<td><code onclick="navigator.clipboard&&navigator.clipboard.writeText(this.textContent)" title="tap to copy">CDK:30@{{ p.id }}</code></td>
 <td style="white-space:nowrap">
 <form method="post" style="display:inline"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="{{ p.id }}"><button class="sm">{{ 'Off' if p.active else 'On' }}</button></form>
 <form method="post" style="display:inline" onsubmit="return confirm('Delete profile? Its keys stay but lose the profile.')"><input type="hidden" name="action" value="del_profile"><input type="hidden" name="id" value="{{ p.id }}"><button class="sm red">Delete</button></form>
-</td></tr>{% else %}<tr><td colspan="8">No profile yet.</td></tr>{% endfor %}
+</td></tr>{% else %}<tr><td colspan="9">No profile yet.</td></tr>{% endfor %}
 </table></div></div>
 
 <div class="card"><h3>Add profile</h3>
@@ -279,6 +304,14 @@ ADMIN = r"""{% extends 'base.html' %}{% block body %}
 <form method="post" style="display:inline"><input type="hidden" name="action" value="extend"><input type="hidden" name="id" value="{{ k.id }}"><button class="sm green">+30d</button></form>{% endif %}
 </td></tr>{% else %}<tr><td colspan="8">No keys.</td></tr>{% endfor %}
 </table></div></div>
+
+<div class="card" style="border-color:#6b1f28"><h3>Danger zone</h3>
+<p class="muted">Deletes <b>every key and the whole redeem record</b> in one go (unused, active, expired, revoked). Profiles and mails stay.
+Customers with an active key lose access and their slots become free. This cannot be undone.</p>
+<form method="post" onsubmit="return confirm('Delete ALL keys and records? This cannot be undone.')">
+<input type="hidden" name="action" value="wipe_keys">
+<label>Type <b>DELETE</b> to confirm</label><input name="confirm" autocomplete="off" placeholder="DELETE">
+<button type="submit" class="red">Delete all keys &amp; records</button></form></div>
 {% endblock %}"""
 
 
@@ -325,6 +358,13 @@ def home():
                                   "VALUES(?,?,?,?,?,?,?)", (code, days, lim, note, _now(), pin, bought))
                         new_keys.append(_fmt_key(code))
                     c.commit()
+                elif act == "wipe_keys":
+                    if f.get("confirm", "").strip() != "DELETE":
+                        flash("Nothing deleted - type DELETE in the box to confirm.", "err")
+                    else:
+                        n = c.execute("DELETE FROM cdk_keys").rowcount
+                        c.commit()
+                        flash(f"Deleted {n} keys and all redeem records.")
                 elif act == "revoke":
                     c.execute("UPDATE cdk_keys SET status='revoked' WHERE id=?", (int(f["id"]),)); c.commit()
                     flash("Key revoked.")

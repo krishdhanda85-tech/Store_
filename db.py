@@ -470,10 +470,12 @@ class Database(GrowthMixin):
         c.commit(); c.close(); return rows
 
     def payment_stats(self):
+        import testmode
+        ex=testmode.not_in("user_id")          # TEST_USER_IDS orders stay out of paid / revenue
         c=self.conn()
-        r=c.execute("""SELECT COUNT(*) total,
-        SUM(status='paid') paid,SUM(status='pending') pending,SUM(status='failed') failed,
-        COALESCE(SUM(CASE WHEN status='paid' THEN amount ELSE 0 END),0) revenue FROM orders""").fetchone()
+        r=c.execute(f"""SELECT COUNT(*) total,
+        SUM(status='paid'{ex}) paid,SUM(status='pending') pending,SUM(status='failed') failed,
+        COALESCE(SUM(CASE WHEN status='paid'{ex} THEN amount ELSE 0 END),0) revenue FROM orders""").fetchone()
         c.close()
         return {k: (r[k] or 0) for k in r.keys()}
 
