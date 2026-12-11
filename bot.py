@@ -2175,12 +2175,21 @@ async def cb_bal(update, context, arg):
     p_sold = db.get_product_any(pid)
     await announce_sale(context.bot, p_sold["name"] if p_sold else "Product", qty, order_id, "Telegram bot")
     rows = []
+    cdk_btn = None
+    try:       # Netflix key (CDK): one tap opens the CDK bot and redeems the key
+        import cdk_portal
+        _lnk = cdk_portal.redeem_link(items)
+        if _lnk:
+            cdk_btn = Btn("🎬 Redeem key", url=_lnk, style="success")
+            rows.append([cdk_btn])
+    except Exception:
+        log.exception("could not add the Redeem key button")
     try:       # Netflix profile (or any order with a registered OTP mail): "Get OTP" button under the delivery
         c = db.conn()
         has_grant = c.execute("SELECT 1 FROM sqlite_master WHERE name='otp_grants'").fetchone() and \
             c.execute("SELECT 1 FROM otp_grants WHERE order_id=? LIMIT 1", (order_id,)).fetchone()
         c.close()
-        if has_grant or "netflix" in ((p_sold["name"] if p_sold else "") or "").casefold():
+        if (has_grant or "netflix" in ((p_sold["name"] if p_sold else "") or "").casefold()) and not cdk_btn:
             rows.append([Btn("🔑 Get OTP", callback_data="otp", style="primary")])
     except Exception:
         log.exception("could not add the Get OTP button")
