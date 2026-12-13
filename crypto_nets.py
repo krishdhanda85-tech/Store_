@@ -90,7 +90,10 @@ def add(db, key, coin, network, address, memo="", rpc_url="", chain_id="", contr
            "rpc_url": (rpc_url or "").strip(), "chain_id": int(chain_id or 0),
            "contract": (contract or "").strip(), "decimals": int(decimals or 6),
            "confirmations": max(1, int(confirmations or 12)), "auto_verify": False}
+    tron = "trc" in network.lower() or "tron" in network.lower()
     if evm and cfg["rpc_url"] and cfg["chain_id"] > 0 and re.fullmatch(r"0x[0-9a-fA-F]{40}", cfg["contract"]) and 0 <= cfg["decimals"] <= 36:
+        cfg["auto_verify"] = True
+    elif tron and cfg["rpc_url"] and cfg["chain_id"] == 728126428 and re.fullmatch(r"T[1-9A-HJ-NP-Za-km-z]{33}", cfg["contract"]) and 0 <= cfg["decimals"] <= 36:
         cfg["auto_verify"] = True
     nets.append(cfg)
     _save(db, nets)
@@ -142,8 +145,12 @@ def update_config(db, key, rpc_url, chain_id, contract, decimals, confirmations)
             n["contract"] = (contract or "").strip()
             n["decimals"] = int(decimals or 6)
             n["confirmations"] = max(1, int(confirmations or 12))
-            n["auto_verify"] = bool(n["rpc_url"] and n["chain_id"] > 0 and
-                re.fullmatch(r"0x[0-9a-fA-F]{40}", n["contract"]) and 0 <= n["decimals"] <= 36)
+            network = str(n.get("network") or "").lower()
+            evm = any(w in network for w in _EVM_WORDS)
+            tron = "trc" in network or "tron" in network
+            evm_ok = evm and n["chain_id"] > 0 and bool(re.fullmatch(r"0x[0-9a-fA-F]{40}", n["contract"]))
+            tron_ok = tron and n["chain_id"] == 728126428 and bool(re.fullmatch(r"T[1-9A-HJ-NP-Za-km-z]{33}", n["contract"]))
+            n["auto_verify"] = bool(n["rpc_url"] and (evm_ok or tron_ok) and 0 <= n["decimals"] <= 36)
             _save(db, nets)
             return n
     raise ValueError("No such network key.")

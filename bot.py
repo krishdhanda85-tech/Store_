@@ -1789,7 +1789,7 @@ def payment_details(method: str, dep_id: str = None) -> str:
     if method.startswith("net:"):
         cfg = binance.network_config(method.split(":", 1)[1]) or {}
         memo = f"\nMemo / tag: <code>{esc(cfg.get('memo'))}</code>" if cfg.get("memo") else ""
-        return f"💳 {esc(cfg.get('coin', 'Token'))} ({esc(cfg.get('network', 'Network'))}) address:\n<code>{esc(cfg.get('address', ''))}</code>{memo}\n\nAfter payment, submit the TXN hash for automatic verification."
+        return f"💳 {esc(cfg.get('coin', 'Token'))} ({esc(cfg.get('network', 'Network'))}) address:\n<code>{esc(cfg.get('address', ''))}</code>{memo}\n\nAfter payment, submit the transaction ID for automatic on-chain verification."
     if method == "bpay":
         return f"🟡 Binance Pay ID / UID:\n<code>{esc(binance.pay_id)}</code>\n\nBinance app → Pay → Send → Pay ID, then send the exact amount in USDT."
     net = f" ({esc(binance.deposit_network)})" if binance.deposit_network else ""
@@ -2446,8 +2446,16 @@ async def cb_dep_txhash(update, context, arg):
         return
     await q.answer()
     context.user_data["await"] = {"type": "txhash", "dep": arg}
-    ask = ("Send your <b>Binance Order ID</b> (the number shown in the Binance Pay payment details)."
-           if dep["method"] == "bpay" else tt(language, "txhash_ask", confirmations=3))
+    if dep["method"] == "bpay":
+        ask = "Send your <b>Binance Order ID</b> (the number shown in the Binance Pay payment details)."
+    elif str(dep["method"]).startswith("net:"):
+        _key = str(dep["method"]).split(":", 1)[1]
+        _cfg = binance.network_config(_key) or {}
+        _is_tron = "trc" in str(_cfg.get("network", "")).lower() or "tron" in str(_cfg.get("network", "")).lower()
+        ask = ("Send your <b>TRON transaction ID (TXID)</b> — exactly 64 hexadecimal characters, without 0x."
+               if _is_tron else tt(language, "txhash_ask", confirmations=3))
+    else:
+        ask = tt(language, "txhash_ask", confirmations=3)
     await q.message.reply_text(ask, parse_mode=HTML,
         reply_markup=Markup([[Btn(tt(language, "btn_cancel"), callback_data="cx", style="danger")]]))
 
@@ -3086,7 +3094,11 @@ async def text_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             result = await asyncio.to_thread(binance.submit_tx_hash, st["dep"], tx_hash)
         if result == "invalid":
-            await msg.reply_text(tt(language, "txhash_invalid"))
+            _cfg = None
+            if _dep and str(_dep["method"]).startswith("net:"):
+                _cfg = binance.network_config(str(_dep["method"]).split(":", 1)[1]) or {}
+            _is_tron = _cfg and ("trc" in str(_cfg.get("network", "")).lower() or "tron" in str(_cfg.get("network", "")).lower())
+            await msg.reply_text("Invalid TRON TXID. Send exactly 64 hexadecimal characters without 0x." if _is_tron else tt(language, "txhash_invalid"))
             return
         if result == "duplicate":
             await msg.reply_text(tt(language, "txhash_dup"))

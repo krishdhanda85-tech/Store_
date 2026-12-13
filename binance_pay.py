@@ -210,7 +210,13 @@ class BinancePayClient:
             # every address is already taken at that amount does it move up by 0.01 (never random decimals).
             now_ms = int(time.time() * 1000)
             import random
-            pool = list(self.address_pool) if method == "bsc" and self.address_pool else [None]
+            if method == "bsc" and self.address_pool:
+                pool = list(self.address_pool)
+            elif method.startswith("net:"):
+                net_cfg = self._net_cfg(method.split(":", 1)[1]) or {}
+                pool = [str(net_cfg.get("address") or "").strip() or None]
+            else:
+                pool = [None]
             random.SystemRandom().shuffle(pool)
             chosen = None
             for k in range(60):
@@ -247,25 +253,32 @@ class BinancePayClient:
         return a
 
     def submit_tx_hash(self, order_id, tx_hash):
-        """Attach one user-provided transaction hash; reject reused hashes and malformed input."""
+        """Attach one EVM or TRON transaction ID; reject reused hashes and malformed input."""
         tx_hash = str(tx_hash or "").strip().lower()
-        if not (tx_hash.startswith("0x") and len(tx_hash) == 66 and all(ch in "0123456789abcdef" for ch in tx_hash[2:])):
-            return "invalid"
         c = self._conn()
         try:
             c.execute("BEGIN IMMEDIATE")
-            row = c.execute("SELECT submitted_txid,txid FROM crypto_payments WHERE order_id=?", (order_id,)).fetchone()
+            row = c.execute("SELECT submitted_txid,txid,method FROM crypto_payments WHERE order_id=?", (order_id,)).fetchone()
             if not row:
                 c.rollback(); return "missing"
             if row["txid"]:
                 c.rollback(); return "paid"
-            used = c.execute("SELECT 1 FROM crypto_payments WHERE (submitted_txid=? OR txid=?) AND order_id<>?", (tx_hash, "bsc:"+tx_hash, order_id)).fetchone()
+            is_tron = (row["method"] or "").startswith("net:") and self._is_tron_network((row["method"] or "").split(":",1)[1])
+            valid = (len(tx_hash) == 64 and all(ch in "0123456789abcdef" for ch in tx_hash)) if is_tron else (tx_hash.startswith("0x") and len(tx_hash) == 66 and all(ch in "0123456789abcdef" for ch in tx_hash[2:]))
+            if not valid:
+                c.rollback(); return "invalid"
+            used = c.execute("SELECT 1 FROM crypto_payments WHERE submitted_txid=? AND order_id<>?", (tx_hash, order_id)).fetchone()
             if used:
                 c.rollback(); return "duplicate"
             c.execute("UPDATE crypto_payments SET submitted_txid=? WHERE order_id=?", (tx_hash, order_id))
             c.commit(); return "ok"
         finally:
             c.close()
+
+    def _is_tron_network(self, key):
+        cfg = self._net_cfg(key)
+        name = str((cfg or {}).get("network") or "").lower()
+        return "trc" in name or "tron" in name
 
     def submit_order_id(self, order_id, binance_order_id):
         """Binance Pay: attach the customer's Binance Order ID / Transaction ID (digits only)."""
@@ -310,7 +323,7 @@ class BinancePayClient:
             key = method.split(":", 1)[1]
             cfg = self._net_cfg(key)
             if not cfg or not cfg.get("auto_verify"):
-                raise RuntimeError("This network is not configured for automatic EVM token verification.")
+                raise RuntimeError("This network is not configured for automatic on-chain verification.")
             where = [f"Send EXACTLY {{text}} {cfg['coin']} on {cfg['network']}:", f"Deposit address: {cfg['address']}"]
         elif method == "bpay":
             if not self.binance_enabled:
@@ -341,7 +354,10 @@ class BinancePayClient:
             if method == "bpay":
                 return self._query_bpay(order_id, row)
             if method.startswith("net:"):
-                return self._query_evm_network(order_id, row, method.split(":", 1)[1])
+                key = method.split(":", 1)[1]
+                if self._is_tron_network(key):
+                    return self._query_tron_network(order_id, row, key)
+                return self._query_evm_network(order_id, row, key)
             return self._query_bsc(order_id, row)
         except Exception:
             log.exception("payment verification failed for order %s", order_id)
@@ -445,6 +461,101 @@ class BinancePayClient:
             return "PAID"
         current = get_payment_info(order_id, self.db_path)
         return "PAID" if current and current["txid"] == f"{key}:{txid}" else "PENDING"
+
+    @staticmethod
+    def _tron_address_payload(address):
+        """Decode a Base58Check TRON address to its 21-byte payload."""
+        alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+        num = 0
+        for ch in address:
+            if ch not in alphabet:
+                raise ValueError("Invalid TRON address")
+            num = num * 58 + alphabet.index(ch)
+        raw = num.to_bytes((num.bit_length() + 7) // 8, "big") if num else b""
+        raw = b"\x00" * (len(address) - len(address.lstrip("1"))) + raw
+        if len(raw) != 25:
+            raise ValueError("Invalid TRON address length")
+        payload, checksum = raw[:-4], raw[-4:]
+        digest = hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4]
+        if not hmac.compare_digest(checksum, digest) or payload[0] != 0x41:
+            raise ValueError("Invalid TRON address checksum/network")
+        return payload
+
+    def _query_tron_network(self, order_id, row, key):
+        cfg = self._net_cfg(key)
+        if not cfg or not cfg.get("auto_verify"):
+            raise RuntimeError(f"TRON network {key} is not configured for automatic verification.")
+        rpc_url = str(cfg.get("rpc_url") or "").strip().rstrip("/")
+        deposit = str((row["address"] if "address" in row.keys() else None) or cfg.get("address") or "").strip()
+        contract = str(cfg.get("contract") or "").strip()
+        decimals = int(cfg.get("decimals", 6))
+        confirmations = max(1, int(cfg.get("confirmations", 12)))
+        txid = str(row["submitted_txid"] or "").strip().lower()
+        if not txid:
+            return "PENDING"
+        if not _re.fullmatch(r"[0-9a-f]{64}", txid):
+            return "PENDING"
+        deposit_payload = self._tron_address_payload(deposit)
+        contract_payload = self._tron_address_payload(contract)
+        if int(cfg.get("chain_id") or 0) != 728126428:
+            raise RuntimeError("TRON mainnet chain ID mismatch in network settings.")
+        headers = {"Content-Type": "application/json"}
+        api_key = str(cfg.get("api_key") or "").strip()
+        if api_key:
+            headers["TRON-PRO-API-KEY"] = api_key
+        def post(path, payload):
+            resp = _http.post(rpc_url + path, json=payload, headers=headers, timeout=20)
+            resp.raise_for_status()
+            data = resp.json()
+            if not isinstance(data, dict) or data.get("Error"):
+                raise RuntimeError(f"TronGrid response error: {str(data)[:200]}")
+            return data
+        info = post("/walletsolidity/gettransactioninfobyid", {"value": txid})
+        if not info or str(info.get("id") or "").lower() != txid:
+            return "PENDING"
+        receipt = info.get("receipt") or {}
+        if str(receipt.get("result") or "").upper() != "SUCCESS":
+            return "PENDING"
+        if str(info.get("result") or "").upper() == "FAILED":
+            return "PENDING"
+        block = int(info.get("blockNumber") or 0)
+        if block <= 0:
+            return "PENDING"
+        latest_data = post("/walletsolidity/getnowblock", {})
+        latest = int((((latest_data.get("block_header") or {}).get("raw_data") or {}).get("number")) or 0)
+        if latest - block + 1 < confirmations:
+            return "PENDING"
+        if int(info.get("blockTimeStamp") or 0) < int(row["created_ms"]):
+            return "PENDING"
+        payable = Decimal(str(row["payable"]))
+        contract_hex = contract_payload[1:].hex()
+        recipient_hex = deposit_payload[1:].hex()
+        found = False
+        for item in info.get("log") or []:
+            try:
+                log_contract = str(item.get("address") or "").lower().removeprefix("0x")
+                if log_contract != contract_hex[-40:]:
+                    continue
+                topics = item.get("topics") or []
+                if len(topics) < 3 or str(topics[0]).lower().removeprefix("0x") != TRANSFER_TOPIC.removeprefix("0x"):
+                    continue
+                recipient = str(topics[2]).lower().removeprefix("0x")[-40:]
+                if recipient != recipient_hex[-40:]:
+                    continue
+                raw_amount = int(str(item.get("data") or "0"), 16)
+                received = Decimal(raw_amount) / (Decimal(10) ** decimals)
+                if received == payable:
+                    found = True
+                    break
+            except (ValueError, TypeError, InvalidOperation):
+                continue
+        if not found:
+            return "PENDING"
+        claim_id = f"{key}:{txid}"
+        if self._claim(order_id, claim_id):
+            return "PAID"
+        current = get_payment_info(order_id, self.db_path)
+        return "PAID" if current and current["txid"] == claim_id else "PENDING"
 
     def _query_bsc(self, order_id, row):
         if not self.bsc_enabled:
