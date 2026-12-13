@@ -5,6 +5,7 @@ import os
 import hmac
 import hashlib
 import time
+import secrets
 import csv
 import io
 from datetime import datetime, timedelta, timezone
@@ -73,7 +74,8 @@ def _make_secret_key():
     logging.getLogger("web").warning("SECRET_KEY is not set - set a long random SECRET_KEY in Railway Variables.")
     if base:
         return hmac.new(base.encode(), b"flask-session-v1", hashlib.sha256).hexdigest()
-    return hashlib.sha256(("shop-admin:" + ADMIN_PASSWORD).encode()).hexdigest()
+    # Last-resort ephemeral key: safe from password guessing, but sessions reset on restart.
+    return secrets.token_hex(32)
 
 
 app.secret_key = _make_secret_key()

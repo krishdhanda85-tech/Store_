@@ -21,7 +21,7 @@ API formats (each supplier can have a different one):
 Env (optional): CUPPON_API_KEY / PROVIDER_API_BASE still work - they become a supplier
 called "CupponHub" automatically, so old setups keep working.
 API keys of suppliers are stored ENCRYPTED (same secret as the reseller keys:
-API_KEY_SECRET, else BOT_TOKEN).
+API_KEY_SECRET).
 """
 import base64
 import hashlib
@@ -96,7 +96,7 @@ def _now():
 def _fernet():
     if Fernet is None:
         return None
-    secret = os.getenv("API_KEY_SECRET") or os.getenv("BOT_TOKEN") or ""
+    secret = os.getenv("API_KEY_SECRET", "")
     if not secret:
         return None
     return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()))

@@ -12,6 +12,8 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
+import time
 import smtplib
 from email.message import EmailMessage
 from datetime import datetime, timezone
@@ -107,7 +109,8 @@ def init_schema():
 def _fernet():
     if Fernet is None:
         return None
-    secret = os.getenv("API_KEY_SECRET") or os.getenv("BOT_TOKEN") or ""
+    # Dedicated, stable encryption secret; never derive encryption keys from BOT_TOKEN.
+    secret = os.getenv("API_KEY_SECRET", "")
     if not secret:
         return None
     return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()))
@@ -209,20 +212,43 @@ def _params():
 
 
 def _extract_key():
+    """Accept credentials only in headers; query/body keys can leak into logs and history."""
     raw = request.headers.get("Authorization", "").strip()
     if raw.lower().startswith("bearer "):
         return raw[7:].strip()
     if raw:
-        return raw          # "Authorization: KEY" without the word Bearer
-    for h in ("X-API-Key", "X-Api-Key", "Api-Key", "apikey"):
-        v = request.headers.get(h, "").strip()
-        if v:
-            return v
-    p = _params()
-    for k in ("api_key", "apikey", "key", "token"):
-        if p.get(k):
-            return str(p[k]).strip()
+        return raw
+    for h in ("X-API-Key", "Api-Key"):
+        value = request.headers.get(h, "").strip()
+        if value:
+            return value
     return ""
+
+
+_rate_lock = threading.Lock()
+_rate_hits = {}
+_RATE_WINDOW = 60
+_RATE_LIMIT = 120
+
+def _rate_limited(ip):
+    """Per-IP API request limit; bounded cleanup prevents unbounded memory growth."""
+    now_ts = time.monotonic()
+    with _rate_lock:
+        hits = [t for t in _rate_hits.get(ip, []) if now_ts - t < _RATE_WINDOW]
+        if len(hits) >= _RATE_LIMIT:
+            _rate_hits[ip] = hits
+            return True
+        hits.append(now_ts)
+        _rate_hits[ip] = hits
+        if len(_rate_hits) > 10000:
+            cutoff = now_ts - _RATE_WINDOW
+            for addr in list(_rate_hits):
+                fresh = [t for t in _rate_hits[addr] if t > cutoff]
+                if fresh:
+                    _rate_hits[addr] = fresh
+                else:
+                    _rate_hits.pop(addr, None)
+        return False
 
 
 PUBLIC_PATHS = {"/api/v1/health", "/api/docs", "/api", "/api/"}
@@ -234,6 +260,8 @@ def auth_reseller():
         return None
     if request.method == "OPTIONS":
         return ("", 204)
+    if _rate_limited(request.remote_addr or "unknown"):
+        return _error("rate_limit_exceeded", 429)
     if request.path in PUBLIC_PATHS:
         return None
     key = _extract_key()
@@ -256,9 +284,13 @@ def auth_reseller():
 @api.after_app_request
 def cors(resp):
     if request.path.startswith("/api"):
-        resp.headers["Access-Control-Allow-Origin"] = "*"
-        resp.headers["Access-Control-Allow-Headers"] = "Authorization, X-API-Key, Content-Type, Idempotency-Key"
-        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        allowed = {x.strip().rstrip("/") for x in os.getenv("API_CORS_ORIGINS", "").split(",") if x.strip()}
+        origin = request.headers.get("Origin", "").rstrip("/")
+        if origin and origin in allowed:
+            resp.headers["Access-Control-Allow-Origin"] = origin
+            resp.headers["Vary"] = "Origin"
+            resp.headers["Access-Control-Allow-Headers"] = "Authorization, X-API-Key, Content-Type, Idempotency-Key"
+            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
     return resp
 
 
@@ -630,7 +662,7 @@ def get_order(order_id):
 
 # ---------- Easy mode: ONE URL for panels like Goatsell ----------
 # URL:  https://YOUR-DOMAIN/api/v1/index.php   (also /api/v1 and /api/v1/)
-# Key:  header, ?api_key=..., or form/json field "api_key"
+# Key: Authorization: Bearer ... or X-API-Key header only
 # action = balance | products | buy | order | orders | health
 @api.route("/api/v1/index.php", methods=["GET", "POST"])
 @api.route("/api/v1", methods=["GET", "POST"])
@@ -669,15 +701,15 @@ a{color:var(--accent)}.wrap{max-width:1080px;margin:auto;padding:28px 18px 70px}
 <header class="nav"><div class="brand"><span class="logo">API</span><span>Reseller Developer Portal</span></div><span class="pill">v1 · JSON</span></header>
 <section class="hero"><div class="eyebrow">Connect your store</div><h1>One API. Your reseller workflow.</h1><p>Check live products and stock, view your wallet balance, place orders, and retrieve delivery details from your own bot or website.</p>
 <div class="url"><code id="baseUrl">BASE_URL/api/v1/index.php</code><button class="btn" onclick="copyBase()">Copy endpoint</button></div>
-<div class="warning">Keep your API key private. Prefer the <b>Authorization: Bearer</b> header. Query-string keys can be saved in browser history and server logs.</div></section>
+<div class="warning">Keep your API key private. Use only the <b>Authorization: Bearer</b> or <b>X-API-Key</b> header. URL and body keys are rejected.</div></section>
 <div class="grid">
 <section class="card"><h2>Quick connection test</h2><p class="muted">Paste your API key here. The test sends it in a header, not in the URL.</p>
 <div class="field"><label for="apiKey">API key</label><input id="apiKey" type="password" autocomplete="off" placeholder="rs_live_…"></div>
 <div class="field"><label for="action">Test action</label><select id="action"><option value="balance">Wallet balance</option><option value="products">Products & stock</option><option value="orders">Recent orders</option></select></div>
 <div class="actions"><button class="btn" onclick="testApi()">Test API</button><button class="btn secondary" onclick="document.getElementById('apiKey').value='';document.getElementById('result').textContent='Result will appear here.'">Clear key</button></div><div id="result" class="result">Result will appear here.</div></section>
-<section class="card"><h2>Authentication</h2><p class="muted">Use one of these methods. Do not put the key in the endpoint URL field of a reseller panel.</p>
-<div class="endpoint"><span class="method">HEADER</span><code>Authorization: Bearer YOUR_KEY</code></div><div class="endpoint"><span class="method">HEADER</span><code>X-API-Key: YOUR_KEY</code></div><div class="endpoint"><span class="method">QUERY</span><code>?api_key=YOUR_KEY</code> <span class="muted">(testing only)</span></div>
-<p class="muted">If you see <code>missing_api_key</code>, the request reached the API but did not include the key in a supported field/header.</p></section>
+<section class="card"><h2>Authentication</h2><p class="muted">Use one of these methods. Send the key only in an Authorization or X-API-Key header; URL/body key authentication is disabled.</p>
+<div class="endpoint"><span class="method">HEADER</span><code>Authorization: Bearer YOUR_KEY</code></div><div class="endpoint"><span class="method">HEADER</span><code>X-API-Key: YOUR_KEY</code></div>
+<p class="muted">If you see <code>missing_api_key</code>, include the key in an Authorization or X-API-Key header. Query-string keys are not accepted.</p></section>
 <section class="card"><h2>Endpoints</h2>
 <div class="endpoint"><span class="method">GET</span><code>/api/v1/health</code><div class="muted">Public service check; no key needed.</div></div>
 <div class="endpoint"><span class="method">GET</span><code>/api/v1/products</code><div class="muted">Product list, reseller prices, and available stock.</div></div>
@@ -685,7 +717,7 @@ a{color:var(--accent)}.wrap{max-width:1080px;margin:auto;padding:28px 18px 70px}
 <div class="endpoint"><span class="method">POST</span><code>/api/v1/orders</code><div class="muted">Create an order; send product_id and quantity as JSON.</div></div>
 <div class="endpoint"><span class="method">GET</span><code>/api/v1/orders</code><div class="muted">Your latest orders.</div></div>
 <div class="endpoint"><span class="method">GET</span><code>/api/v1/orders/ORDER_ID</code><div class="muted">Check a single order and its delivery items.</div></div></section>
-<section class="card"><h2>Easy mode for reseller panels</h2><p class="muted">For panels that expect a single endpoint plus a separate key field:</p><pre id="panelUrl">BASE_URL/api/v1/index.php</pre><button class="btn secondary" onclick="copyPanel()">Copy panel URL</button><div class="warning">In your panel, put this endpoint in the URL field and your <code>rs_live_…</code> key in the separate API Key field. If the panel only supports one field, check whether it supports query-string authentication.</div></section>
+<section class="card"><h2>Easy mode for reseller panels</h2><p class="muted">For panels that expect a single endpoint plus a separate key field:</p><pre id="panelUrl">BASE_URL/api/v1/index.php</pre><button class="btn secondary" onclick="copyPanel()">Copy panel URL</button><div class="warning">In your panel, put this endpoint in the URL field and your <code>rs_live_…</code> key in the separate API Key field. Your panel must support a custom Authorization or X-API-Key header.</div></section>
 <section class="card" style="grid-column:1/-1"><h2>Getting started</h2>
 <ol class="muted"><li>Open our Telegram bot, go to <b>Reseller API</b> and create your key (shown once, copy it). Keys look like <code>rs_live_...</code>.</li>
 <li>Top up your wallet with <b>Add Funds</b> in the bot. Orders are paid from this wallet.</li>
