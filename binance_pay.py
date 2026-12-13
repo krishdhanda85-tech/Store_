@@ -13,8 +13,16 @@ import hashlib, hmac, logging, os, sqlite3, time
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 import requests
+from concurrent.futures import ThreadPoolExecutor
+from requests.adapters import HTTPAdapter
 
 log = logging.getLogger("digital-shop")
+
+# One shared HTTP session: connections to the RPC / Binance stay open, so every check skips the TCP+TLS handshake.
+_http = requests.Session()
+_http.mount("https://", HTTPAdapter(pool_connections=10, pool_maxsize=32))
+_http.mount("http://", HTTPAdapter(pool_connections=10, pool_maxsize=32))
+_CHAIN_IDS = {}          # rpc url -> chain id (it never changes, so it is asked only once)
 
 # ---- BSC on-chain ----
 RPC_URL = os.getenv("NODEREAL_RPC_URL", "").strip()
@@ -37,7 +45,7 @@ BINANCE_SECRET = (os.getenv("BINANCE_SECRET_KEY") or os.getenv("BINANCE_API_SECR
 PAY_ID = (os.getenv("BINANCE_PAY_ID") or os.getenv("BINANCE_PAY_UID") or "").strip()
 BINANCE_BASE = os.getenv("BINANCE_API_BASE", "https://api.binance.com").strip().rstrip("/")
 BINANCE_PROXY = os.getenv("BINANCE_PROXY", "").strip()
-BPAY_CACHE_SECONDS = 20          # the pay-history endpoint is rate-limit heavy; share one call
+BPAY_CACHE_SECONDS = 10          # the pay-history endpoint is rate-limit heavy; share one call
 BPAY_WINDOW_MS = 60 * 60 * 1000  # look back 1 hour
 
 # ---- common ----
@@ -136,10 +144,16 @@ class BinancePayClient:
     # ---------- BSC ----------
     def _rpc(self, method, params):
         if not self.rpc_url: raise RuntimeError("BSC RPC is not configured on the platform (NODEREAL_RPC_URL).")
-        r = requests.post(self.rpc_url, json={"jsonrpc":"2.0", "id":1, "method":method, "params":params}, timeout=20)
+        r = _http.post(self.rpc_url, json={"jsonrpc":"2.0", "id":1, "method":method, "params":params}, timeout=20)
         r.raise_for_status(); data = r.json()
         if data.get("error"): raise RuntimeError(f"BSC RPC error: {data['error']}")
         return data.get("result")
+
+    def _rpc_many(self, calls):
+        """Run independent RPC calls at the same time: [(method, params), ...] -> results in the same order."""
+        with ThreadPoolExecutor(max_workers=len(calls)) as ex:
+            futs = [ex.submit(self._rpc, m, p) for m, p in calls]
+            return [f.result() for f in futs]
 
     # ---------- Binance Pay ----------
     def _bpay_history(self, force=False):
@@ -153,7 +167,7 @@ class BinancePayClient:
                         "limit": 100, "timestamp": ts, "recvWindow": 10000})
         sig = hmac.new(self.secret.encode(), qs.encode(), hashlib.sha256).hexdigest()
         proxies = {"https": BINANCE_PROXY, "http": BINANCE_PROXY} if BINANCE_PROXY else None
-        r = requests.get(f"{BINANCE_BASE}/sapi/v1/pay/transactions?{qs}&signature={sig}",
+        r = _http.get(f"{BINANCE_BASE}/sapi/v1/pay/transactions?{qs}&signature={sig}",
                          headers={"X-MBX-APIKEY": self.api_key}, proxies=proxies, timeout=20)
         if r.status_code == 451:
             raise RuntimeError("Binance returned 451: this server's IP/region is blocked. "
@@ -376,24 +390,30 @@ class BinancePayClient:
         if not txid:
             return "PENDING"
         def rpc(method, params):
-            resp = requests.post(rpc_url, json={"jsonrpc":"2.0", "id":1, "method":method, "params":params}, timeout=20)
+            resp = _http.post(rpc_url, json={"jsonrpc":"2.0", "id":1, "method":method, "params":params}, timeout=20)
             resp.raise_for_status(); data = resp.json()
             if data.get("error"):
                 raise RuntimeError(f"RPC error: {data['error']}")
             return data.get("result")
-        actual_chain = int(rpc("eth_chainId", []), 16)
+        actual_chain = _CHAIN_IDS.get(rpc_url)
+        if actual_chain is None:
+            actual_chain = int(rpc("eth_chainId", []), 16)
+            _CHAIN_IDS[rpc_url] = actual_chain
         if actual_chain != chain_id_expected:
             raise RuntimeError(f"Wrong RPC chain: expected {chain_id_expected}, got {actual_chain}.")
-        tx = rpc("eth_getTransactionByHash", [txid])
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            f_tx = ex.submit(rpc, "eth_getTransactionByHash", [txid])
+            f_rc = ex.submit(rpc, "eth_getTransactionReceipt", [txid])
+            f_bn = ex.submit(rpc, "eth_blockNumber", [])
+            tx, receipt, latest_hex = f_tx.result(), f_rc.result(), f_bn.result()
         if not tx or str(tx.get("hash") or "").lower() != txid:
             return "PENDING"
-        receipt = rpc("eth_getTransactionReceipt", [txid])
         if not receipt or int(receipt.get("status", "0x0"), 16) != 1:
             return "PENDING"
         if str(receipt.get("transactionHash") or "").lower() != txid:
             return "PENDING"
         block = int(receipt.get("blockNumber", "0x0"), 16)
-        latest = int(rpc("eth_blockNumber", []), 16)
+        latest = int(latest_hex, 16)
         if latest - block + 1 < confirmations:
             return "PENDING"
         block_data = rpc("eth_getBlockByNumber", [hex(block), False])
@@ -436,15 +456,22 @@ class BinancePayClient:
         if not tx or str(tx.get("hash") or "").lower() != txid:
             return "PENDING"
         # Refuse an RPC endpoint pointed at the wrong EVM network.
-        chain_id = int(self._rpc("eth_chainId", []), 16)
+        chain_id = _CHAIN_IDS.get(self.rpc_url)
+        calls = [("eth_getTransactionReceipt", [txid]), ("eth_blockNumber", [])]
+        if chain_id is None:
+            calls.append(("eth_chainId", []))
+        res = self._rpc_many(calls)
+        receipt, latest_hex = res[0], res[1]
+        if chain_id is None:
+            chain_id = int(res[2], 16)
+            _CHAIN_IDS[self.rpc_url] = chain_id
         if chain_id != 56:  # BNB Smart Chain mainnet
             raise RuntimeError(f"Wrong EVM network: expected BSC chainId 56, got {chain_id}.")
-        receipt = self._rpc("eth_getTransactionReceipt", [txid])
         if not receipt or int(receipt.get("status", "0x0"), 16) != 1:
             return "PENDING"
         if str(receipt.get("transactionHash") or "").lower() != txid:
             return "PENDING"
-        latest = int(self._rpc("eth_blockNumber", []), 16)
+        latest = int(latest_hex, 16)
         block = int(receipt.get("blockNumber", "0x0"), 16)
         if latest - block + 1 < CONFIRMATIONS:
             return "PENDING"

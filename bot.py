@@ -2097,11 +2097,10 @@ async def cb_cat(update, context, arg):
 async def cb_prod(update, context, arg):
     q = update.callback_query
     language = lang(q.from_user.id)
+    await q.answer()           # stop the button spinner right away, build the card after
     p = db.get_product(int(arg))
     if not p:
-        await q.answer()
         return
-    await q.answer()
     clear_await(context)
     text, markup = card_view(q.from_user.id, p, language)
     await edit(q, text, markup)
@@ -3202,16 +3201,31 @@ CALLBACKS["tkx"] = cb_ticket_admin
 
 # ---------------------------------------------------------------- background jobs
 async def poll_deposits(context: ContextTypes.DEFAULT_TYPE):
-    """Auto-verify pending deposits so the customer does not have to press Check Payment."""
+    """Auto-verify pending deposits so the customer does not have to press Check Payment.
+    All pending deposits are checked at the same time (a few at once), not one after the other."""
     now = datetime.now(timezone.utc)
+    pending = []
     for d in db.pending_deposits():
         try:
             if now >= datetime.fromisoformat(d["expires_at"]):
                 continue
-            status = await asyncio.to_thread(binance.query_order, d["id"])
         except Exception:
             log.exception("auto deposit check failed for %s", d["id"])
             continue
+        pending.append(d)
+    if not pending:
+        return
+    sem = asyncio.Semaphore(6)
+
+    async def check(d):
+        async with sem:
+            try:
+                return d, await asyncio.to_thread(binance.query_order, d["id"])
+            except Exception:
+                log.exception("auto deposit check failed for %s", d["id"])
+                return d, None
+
+    for d, status in await asyncio.gather(*(check(d) for d in pending)):
         if status != "PAID":
             continue
         amount = db.credit_deposit(d["id"])
@@ -3295,7 +3309,7 @@ async def outbox_job(context: ContextTypes.DEFAULT_TYPE):
     """Deliver messages queued by the admin site. Each message is claimed first, so it is sent only once.
     With Redis workers running the rows are only handed to the Redis queue; otherwise sent right here."""
     use_redis = bool(context.application.bot_data.get("redis_ok"))
-    rows = db.outbox_claim(200 if use_redis else 25)
+    rows = db.outbox_claim(500 if use_redis else 25)
     if use_redis and rows:
         if await redis_workers.enqueue(context.application.bot_data["tenant_id"], [dict(r) for r in rows]):
             return
@@ -3733,7 +3747,7 @@ async def apibalance(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def provider_job(context: ContextTypes.DEFAULT_TYPE):
-    """Every 2 min: refresh provider stock/cost, warn admins once per new problem."""
+    """Every minute: refresh provider stock/cost, warn admins once per new problem."""
     if not provider.ENABLED:
         return
     seen = context.bot_data.setdefault("provider_alerts", set())
@@ -4763,10 +4777,10 @@ def build_application(tenant):
     app.add_handler(MessageHandler(filters.PHOTO, photo_msg))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_msg))
     app.job_queue.run_once(_in_shop(menu_autopush_job), when=30)
-    app.job_queue.run_repeating(_in_shop(expiry_job), interval=20, first=10)
-    app.job_queue.run_repeating(_in_shop(outbox_job), interval=5, first=5)
+    app.job_queue.run_repeating(_in_shop(expiry_job), interval=10, first=10)
+    app.job_queue.run_repeating(_in_shop(outbox_job), interval=2, first=3)
     app.job_queue.run_repeating(_in_shop(growth_bot.growth_job), interval=120, first=45)
-    app.job_queue.run_repeating(_in_shop(provider_job), interval=120, first=15)
+    app.job_queue.run_repeating(_in_shop(provider_job), interval=60, first=15)
     app.job_queue.run_repeating(_in_shop(compare_job), interval=300, first=90)
     app.job_queue.run_repeating(_in_shop(backup_job), interval=86400, first=600)
     app.job_queue.run_repeating(_in_shop(lowstock_job), interval=1800, first=120)

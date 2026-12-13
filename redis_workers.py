@@ -3,8 +3,8 @@ Redis outbox workers.
 
 The outbox table (broadcasts, ticket replies, promo DMs ...) used to be sent one message at a time by a
 single job. With REDIS_URL set, the job only *claims* rows from SQLite and pushes them into a Redis list;
-REDIS_WORKERS (default 3) async workers pull from that list and send in parallel, paced to
-OUTBOX_RATE_PER_SEC (default 25, Telegram allows ~30/s per bot).
+REDIS_WORKERS (default 10) async workers pull from that list and send in parallel, paced to
+OUTBOX_RATE_PER_SEC (default 28, Telegram allows ~30/s per bot).
 
 - No REDIS_URL, or Redis unreachable  -> the old single-job sending is used, nothing breaks.
 - Reliable queue: a worker moves a message to a "proc" list while sending and removes it afterwards.
@@ -21,8 +21,8 @@ import time
 log = logging.getLogger(__name__)
 
 REDIS_URL = os.getenv("REDIS_URL", "").strip()
-WORKERS = max(1, int(os.getenv("REDIS_WORKERS", "3") or 3))
-RATE = max(1.0, float(os.getenv("OUTBOX_RATE_PER_SEC", "25") or 25))
+WORKERS = max(1, int(os.getenv("REDIS_WORKERS", "10") or 10))
+RATE = max(1.0, float(os.getenv("OUTBOX_RATE_PER_SEC", "28") or 28))
 
 _client = None
 

@@ -820,7 +820,15 @@ class ShopDB(Database):
         return {r["product_id"]: r for r in rows}
 
     def _link(self, pid):
-        return self._links().get(pid)
+        """One product's row from provider_map (indexed lookup; opening a product no longer reads the whole table)."""
+        try:
+            c = self.conn()
+            try:
+                return c.execute("SELECT * FROM provider_map WHERE product_id=?", (pid,)).fetchone()
+            finally:
+                c.close()
+        except Exception:
+            return None
 
     def _merge(self, row, links):
         if row is None:
@@ -839,10 +847,18 @@ class ShopDB(Database):
         return [self._merge(r, links) for r in super().list_products(*a, **k)]
 
     def get_product(self, pid, *a, **k):
-        return self._merge(super().get_product(pid, *a, **k), self._links())
+        row = super().get_product(pid, *a, **k)
+        if row is None:
+            return None
+        m = self._link(pid)
+        return self._merge(row, {pid: m} if m else {})
 
     def get_product_any(self, pid, *a, **k):
-        return self._merge(super().get_product_any(pid, *a, **k), self._links())
+        row = super().get_product_any(pid, *a, **k)
+        if row is None:
+            return None
+        m = self._link(pid)
+        return self._merge(row, {pid: m} if m else {})
 
     def search_products(self, *a, **k):
         links = self._links()
@@ -874,7 +890,7 @@ class ShopDB(Database):
                 except Exception as e:
                     return s, None, e
 
-            with ThreadPoolExecutor(max_workers=min(8, len(sups))) as ex:
+            with ThreadPoolExecutor(max_workers=min(16, len(sups))) as ex:
                 for s, cat, err in ex.map(one, sups):
                     if err is not None:
                         log.warning("supplier %s sync failed: %s", s["name"], err)
@@ -909,9 +925,10 @@ class ShopDB(Database):
                     if p.get("description"):
                         c.execute("UPDATE products SET description=? WHERE id=? AND (description IS NULL OR TRIM(description)='')",
                                   (str(p["description"])[:1000], r["product_id"]))
+            prods = {x["id"]: x for x in c.execute("SELECT id,name,price FROM products WHERE active=1").fetchall()}
             for pid in {r["product_id"] for r in rows}:
                 self._refresh_map(c, pid)
-                prod = Database.get_product(self, pid)
+                prod = prods.get(pid)
                 if not prod:
                     continue
                 for m in self._candidates(c, pid):
