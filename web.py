@@ -308,6 +308,62 @@ button:hover{background:#ece7ff;border-color:#ece7ff;color:#2a1a6e}
 code{background:rgba(255,255,255,.16);color:#fff}
 a:hover{text-decoration:underline}
 @media(max-width:900px){.card{border-radius:22px}}
+
+/* 2026 visual refresh: premium graphite + emerald, consistent across admin pages */
+:root:root:root:root{--bg:#090d12;--surface:#111923;--ink:#edf5f3;--muted:#9aaead;--line:#26363a;--line2:#34484a;--field:#0c141b;--accent:#20c997;--accent2:#16a77e;--accent-soft:rgba(32,201,151,.13);--link:#65e6bd;--paid:#65e6bd;--pend:#ffd078;--fail:#ff8585;--errbg:rgba(255,90,90,.13);--grey:#202d34;--greyink:#eaf4f2;--side:#080e13;--sidetxt:#9fb3b0;--sideon:#142720;--hero:#101d20;--bar:#234c43;--lime:#7cf0c5;--shadow:0 18px 50px rgba(0,0,0,.20);color-scheme:dark}
+html{background:#080d12}
+body,body.bare{background:radial-gradient(ellipse at 15% 0%,rgba(23,116,91,.20),transparent 34%),radial-gradient(ellipse at 100% 18%,rgba(35,79,91,.18),transparent 32%),#090d12;color:var(--ink)}
+body.app{grid-template-columns:250px minmax(0,1fr)}
+main{max-width:1320px;padding:34px clamp(16px,3vw,42px) 90px}
+.side{background:rgba(7,13,18,.92);border-right:1px solid #203239;backdrop-filter:blur(18px);padding:22px 13px}
+.brand{font-size:18px;padding-bottom:22px}
+.mark{background:linear-gradient(135deg,#24d6a0,#8af0c8);color:#062019;box-shadow:0 5px 18px rgba(32,201,151,.18)}
+.side a.nl{border:1px solid transparent;transition:background .18s,border-color .18s,transform .18s}
+.side a.nl:hover{background:#13221f;border-color:#24483d;transform:translateX(2px)}
+.side a.nl.on{background:linear-gradient(100deg,#1c9e78,#27c997);color:#041a13;box-shadow:0 7px 22px rgba(32,201,151,.16)}
+.grp{color:#66847c;margin-top:22px}
+.card,.stat,.kpi,.todo a,.seg,.sub,.facts div,.tr-widget>button,.tr-widget .tr-body{background:linear-gradient(145deg,rgba(19,31,40,.96),rgba(14,24,31,.96));border:1px solid #263b40;box-shadow:0 12px 36px rgba(0,0,0,.16);backdrop-filter:blur(12px)}
+.card{border-radius:20px;padding:clamp(17px,2vw,25px)}
+.stat,.kpi{border-radius:18px}
+.stat.lead,.lead2{background:linear-gradient(125deg,#102b27,#10212a 72%,#142a30);border:1px solid #28534a}
+.stat.lead span,.lead2 .big.profit{color:#7cf0c5}
+button{background:linear-gradient(120deg,#159c75,#20c997);border-color:#20c997;color:#031b13;border-radius:12px;box-shadow:0 5px 16px rgba(32,201,151,.12)}
+button:hover{background:#32d9a8;border-color:#32d9a8;color:#031b13;filter:brightness(1.03)}
+button.red,.red{background:#b83e48;border-color:#b83e48;color:white;box-shadow:none}
+button.green,.green{background:#138a68;border-color:#138a68;color:white}
+button.grey,.grey{background:#202e35;border-color:#34484a;color:#e5f0ee;box-shadow:none}
+input,textarea,select{background:#0c151c;border:1px solid #30464a;border-radius:12px;color:#edf5f3}
+input:focus,textarea:focus,select:focus{border-color:#20c997;box-shadow:0 0 0 3px rgba(32,201,151,.15)}
+input::placeholder,textarea::placeholder{color:#718985}
+th{background:#101c23;color:#a9c0bb;border-bottom-color:#34484a}
+th,td{border-bottom-color:#26383d}
+tr:hover td{background:rgba(32,201,151,.055)}
+.badge{background:#1d9b77;color:#041a13}
+.side .badge{background:#ffd078;color:#241b08}
+.side a.nl.on .badge{background:#071d16;color:#8cf3c9}
+.seg a.on,.tabs a.on,.chip.on{background:#20b889;border-color:#20b889;color:#041a13}
+.chip,.btnlink,.seg a{background:#15242a;border:1px solid #30464a;color:#d8e9e5}
+.msg{background:rgba(32,201,151,.10);border-color:#28584b}
+.msg.err,.err{background:rgba(255,95,95,.12);border-color:#8c4147}
+.topbar{background:rgba(7,13,18,.94);border-bottom:1px solid #263b40}
+body.bare{background:radial-gradient(ellipse at 20% 0%,#174a3d,transparent 50%),#090d12}
+body.bare .card{border-color:#263b40}
+#pal .box{background:#101c23;border:1px solid #34504c}
+#pal a{color:#edf5f3}
+.gl{color:#edf5f3}
+.gl .gc{background:linear-gradient(145deg,rgba(18,32,39,.97),rgba(13,25,31,.97));border-color:#2a4145;box-shadow:0 12px 34px rgba(0,0,0,.14)}
+.gl h2,.gl h3{color:#f1faf7}
+.gl .chips2 a{background:#15262b;border-color:#30464a;color:#cfe1dc}
+.gl .chips2 a.on{background:#20c997;border-color:#20c997;color:#041a13}
+.gl form.df input{background:#0b151b;border-color:#34504c;color:#edf5f3}
+.gl form.df button{background:#20c997;color:#041a13}
+.gl .todo2 a{background:#142a27;border-color:#2d5548}
+.gl .todo2 a b{background:#ff8585;color:#241013}
+.gl .gnav{background:rgba(8,17,22,.94);border-color:#34504c}
+@media(max-width:900px){body.app{display:block}main{padding:22px 14px calc(100px + env(safe-area-inset-bottom,0px))}.side{box-shadow:18px 0 50px #0008}.topbar{padding:10px 14px}.gnav{background:rgba(8,17,22,.94)!important;border-color:#34504c!important}.gl .g2c{grid-template-columns:1fr}}
+@media(max-width:560px){h2{font-size:27px}.card{padding:16px;border-radius:17px}.stat{padding:13px}.stat span{font-size:24px}.two{grid-template-columns:1fr}.gl .hero b{font-size:34px}.gl .tiles b{font-size:21px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
 </style></head><body class="{{ 'app' if session.get('ok') else 'bare' }}">
 {% macro ico(n) %}<svg viewBox="0 0 24 24" aria-hidden="true">{% if n=='home' %}<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>{% elif n=='box' %}<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>{% elif n=='list' %}<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>{% elif n=='clock' %}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>{% elif n=='card' %}<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/>{% elif n=='qr' %}<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M20 20v.01M17 20h-3"/>{% elif n=='users' %}<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7"/><path d="M17 4a4 4 0 010 8M22 21c0-3-2-5.5-5-6.5"/>{% elif n=='help' %}<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M5.6 5.6l3.9 3.9M14.5 14.5l3.9 3.9M18.4 5.6l-3.9 3.9M9.5 14.5l-3.9 3.9"/>{% elif n=='tag' %}<path d="M3 12V3h9l9 9-9 9-9-9z"/><circle cx="7.5" cy="7.5" r="1.2"/>{% elif n=='key' %}<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>{% elif n=='shield' %}<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>{% elif n=='sliders' %}<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>{% elif n=='out' %}<path d="M9 21H5V3h4"/><path d="M16 17l5-5-5-5M21 12H9"/>{% elif n=='link' %}<path d="M10 14a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1"/><path d="M14 10a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1"/>{% elif n=='menu' %}<path d="M4 6h16M4 12h16M4 18h16"/>{% endif %}</svg>{% endmacro %}
 {% macro nl(ep, label, icon, count=0, alt='') %}<a class="nl {{ 'on' if request.endpoint == ep or request.endpoint == alt }}" href="{{ url_for(ep) }}">{{ ico(icon) }}<span>{{ label }}</span>{% if count %}<span class="badge">{{ count }}</span>{% endif %}</a>{% endmacro %}
