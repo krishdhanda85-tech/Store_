@@ -581,7 +581,12 @@ class Database(GrowthMixin):
             c.rollback(); c.close(); return None
         c.execute("UPDATE deposits SET status='paid',paid_at=? WHERE id=?", (self._now(), did))
         c.execute("UPDATE users SET balance=ROUND(COALESCE(balance,0)+?,2) WHERE user_id=?", (d["amount"], d["user_id"]))
-        self._apply_deposit_bonus(c, d["user_id"], d["amount"])
+        # Direct product checkout is a pass-through payment, not a wallet top-up;
+        # do not apply wallet deposit bonuses to these temporary credits.
+        has_checkout_intent = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='checkout_payment_intents'").fetchone()
+        is_product_checkout = bool(has_checkout_intent and c.execute("SELECT 1 FROM checkout_payment_intents WHERE deposit_id=?", (did,)).fetchone())
+        if not is_product_checkout:
+            self._apply_deposit_bonus(c, d["user_id"], d["amount"])
         c.commit(); c.close()
         return d["amount"]
 

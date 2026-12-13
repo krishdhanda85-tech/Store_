@@ -1561,12 +1561,15 @@ def calc_view(uid: int, pid: int, qty: int, language: str):
     text = tt(language, "calc", name=card_name_html(p), qty=qty, unit=money(unit), total=money(total), inr=inr(total), bal=money(bal))
     text += growth_bot.calc_extras(uid, p, qty, info, total)
     rows = []
+    text += terms_block(p, language)
     if bal + 1e-9 >= total:
-        text += terms_block(p, language)
-        rows.append([Btn(tt(language, "btn_agree", total=money(total)), callback_data=f"bal:{pid}:{qty}", style="success")])
+        rows.append([Btn(f"💰 Pay via Wallet · ${money(total)}", callback_data=f"bal:{pid}:{qty}", style="success")])
     else:
         text += tt(language, "need_more", need=money(total - bal))
-        rows.append([Btn(tt(language, "btn_addfunds"), callback_data="fund", style="success")])
+        rows.append([Btn(f"💰 Pay via Wallet · ${money(total)}", callback_data=f"bal:{pid}:{qty}", style="success")])
+    rows.append([Btn(f"₮ Pay via USDT · ${money(total)}", callback_data=f"pc:{pid}:{qty}", style="primary")])
+    if binance.binance_enabled:
+        rows.append([Btn(f"🟡 Pay via Binance Pay · ${money(total)}", callback_data=f"pm:{pid}:{qty}:bpay", style="primary")])
     rows.append([Btn(tt(language, "back"), callback_data=f"buy:{pid}", style="primary")])
     return text, Markup(rows)
 
@@ -2144,6 +2147,106 @@ async def cb_qty_other(update, context, arg):
     await q.message.reply_text(tt(lang(q.from_user.id), "ask_qty"))
 
 
+def _checkout_intent_table():
+    c = db.conn()
+    c.execute("CREATE TABLE IF NOT EXISTS checkout_payment_intents (deposit_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, product_id INTEGER NOT NULL, quantity INTEGER NOT NULL, unit_price REAL NOT NULL, created_at TEXT NOT NULL)")
+    c.commit(); c.close()
+
+
+def _checkout_intent(dep_id):
+    _checkout_intent_table()
+    c = db.conn(); row = c.execute("SELECT * FROM checkout_payment_intents WHERE deposit_id=?", (dep_id,)).fetchone(); c.close()
+    return row
+
+
+async def cb_checkout_networks(update, context, arg):
+    q = update.callback_query
+    try: pid, qty = (int(x) for x in arg.split(":"))
+    except Exception:
+        await q.answer("Invalid checkout", show_alert=True); return
+    p = db.get_product(pid)
+    if not p or is_manual(p) or not is_available(p) or p["stock"] < qty:
+        await q.answer(tt(lang(q.from_user.id), "out"), show_alert=True); return
+    info = db.price_info(q.from_user.id, pid, p["price"], qty, True)
+    total = round(info["unit"] * qty, 2)
+    rows = []
+    if binance.bsc_enabled:
+        rows.append([Btn(f"USDT · {binance.deposit_network or 'BEP-20'}", callback_data=f"pm:{pid}:{qty}:bsc", style="success")])
+    for net in crypto_nets.active_nets(db):
+        if net.get("auto_verify"):
+            rows.append([Btn(f"USDT · {net['network']}", callback_data=f"pm:{pid}:{qty}:net:{net['key']}", style="success")])
+    if not rows:
+        await q.answer("No auto-verified USDT networks are configured.", show_alert=True); return
+    rows.append([Btn("‹ Back", callback_data=f"qty:{pid}:{qty}", style="primary")])
+    await q.answer()
+    await edit(q, f"₮ <b>Pay via USDT</b>\n\nProduct total: <b>${money(total)}</b>\nChoose your network:", Markup(rows))
+
+
+async def cb_checkout_method(update, context, arg):
+    q = update.callback_query
+    parts = arg.split(":")
+    try: pid, qty = int(parts[0]), int(parts[1])
+    except Exception:
+        await q.answer("Invalid checkout", show_alert=True); return
+    method = ":".join(parts[2:])
+    uid = q.from_user.id; language = lang(uid)
+    p = db.get_product(pid)
+    if not p or is_manual(p) or not is_available(p) or qty < 1 or p["stock"] < qty:
+        await q.answer(tt(language, "out"), show_alert=True); return
+    if method == "bpay" and not binance.binance_enabled:
+        await q.answer(tt(language, "not_configured"), show_alert=True); return
+    if method == "bsc" and not binance.bsc_enabled:
+        await q.answer(tt(language, "not_configured"), show_alert=True); return
+    if method.startswith("net:"):
+        cfg = binance.network_config(method.split(":", 1)[1])
+        if not cfg or not cfg.get("auto_verify"):
+            await q.answer(tt(language, "not_configured"), show_alert=True); return
+    info = db.price_info(uid, pid, p["price"], qty, True)
+    total = round(info["unit"] * qty, 2)
+    if not (min_deposit() <= total <= max_deposit()):
+        await q.answer(f"Direct payment supports ${min_deposit():g}–${max_deposit():g}.", show_alert=True); return
+    await q.answer()
+    expires = datetime.now(timezone.utc) + timedelta(minutes=deposit_timeout())
+    dep_id = db.create_deposit(uid, total, method, expires)
+    _checkout_intent_table()
+    c = db.conn(); c.execute("INSERT INTO checkout_payment_intents(deposit_id,user_id,product_id,quantity,unit_price,created_at) VALUES(?,?,?,?,?,?)", (dep_id,uid,pid,qty,info["unit"],datetime.now(timezone.utc).isoformat())); c.commit(); c.close()
+    try:
+        pay = await asyncio.to_thread(binance.create_order, dep_id, total, f"{shop_name()} product {pid} {dep_id}", method)
+    except Exception:
+        log.exception("Product checkout payment creation failed (%s)", method)
+        db.fail_deposit(dep_id)
+        c=db.conn(); c.execute("DELETE FROM checkout_payment_intents WHERE deposit_id=?",(dep_id,)); c.commit(); c.close()
+        await q.message.reply_text(tt(language, "pay_down")); return
+    label = "Binance Pay" if method == "bpay" else (method.split(":",1)[1] if method.startswith("net:") else (binance.deposit_network or "USDT BEP-20"))
+    submit = "Submit Order ID" if method == "bpay" else "Submit TXN Hash"
+    markup = Markup([[Btn(f"🧾 {submit}", callback_data=f"ftx:{dep_id}", style="success")],
+                     [Btn(tt(language, "check"), callback_data=f"fc:{dep_id}")],
+                     [Btn(tt(language, "cancel_dep"), callback_data=f"fx:{dep_id}", style="danger")]])
+    await q.message.reply_text(f"🛒 <b>Product payment created</b>\n\n📦 {esc(p['name'])} × {qty}\n💰 Pay exactly <b>${money(total)} USDT</b>\n🧾 ID: <code>{esc(dep_id)}</code>\n🌐 Method: <b>{esc(label)}</b>\n\n{payment_details(method, dep_id)}\n\n{f'Payment amount: {esc(pay.get("amount_text", money(total)))}\n' if pay else ''}After payment, submit the reference. Product is delivered only after verification.", parse_mode=HTML, reply_markup=markup)
+
+
+async def _complete_checkout_intent(bot, dep_id):
+    intent = _checkout_intent(dep_id)
+    if not intent: return False
+    uid, pid, qty, unit = intent["user_id"], intent["product_id"], intent["quantity"], intent["unit_price"]
+    result = await asyncio.to_thread(db.buy_with_balance, uid, pid, qty, unit)
+    if not isinstance(result, tuple):
+        # Payment is verified and credited; if stock changed, funds remain safely in the wallet.
+        try: await bot.send_message(uid, "Payment verified, but stock changed before fulfillment. The paid amount is in your wallet; contact support if needed.")
+        except Exception: pass
+        c=db.conn(); c.execute("DELETE FROM checkout_payment_intents WHERE deposit_id=?",(dep_id,)); c.commit(); c.close(); return False
+    order_id, items = result
+    c=db.conn(); c.execute("DELETE FROM checkout_payment_intents WHERE deposit_id=?",(dep_id,)); c.commit(); c.close()
+    order=db.get_order(order_id); product=db.get_product_any(pid)
+    await announce_sale(bot, product["name"] if product else "Product", qty, order_id, "Telegram bot · direct payment")
+    language=lang(uid)
+    try:
+        await bot.send_message(uid, delivery_text(language, order, items), parse_mode=HTML)
+    except Exception:
+        log.exception("Could not send direct checkout delivery for %s", order_id)
+    return True
+
+
 async def cb_bal(update, context, arg):
     """Pay an auto-delivery order from the wallet."""
     q = update.callback_query
@@ -2323,6 +2426,8 @@ async def cb_dep_check(update, context, arg):
         await q.answer(tt(language, "not_yet"), show_alert=True)
         return
     amount = db.credit_deposit(arg)
+    if amount is not None:
+        await _complete_checkout_intent(context.bot, arg)
     await q.answer()
     if amount is None:
         return
@@ -2763,7 +2868,7 @@ CALLBACKS = {
     "cx": cb_cancel_flow, "mok": cb_manual_ok, "search": cb_search, "fm": cb_fund_method,
     "fc": cb_dep_check, "ftx": cb_dep_txhash, "fx": cb_dep_cancel, "sup": cb_support,
     "fu": cb_upi_paid, "api": cb_api, "noop": cb_noop, "home": cb_home, "omy": cb_omy, "ord": cb_ord, "otxt": cb_otxt, "adm": cb_admin,
-    "g": growth_bot.cb_growth,
+    "pc": cb_checkout_networks, "pm": cb_checkout_method, "g": growth_bot.cb_growth,
 }
 
 
@@ -3000,6 +3105,7 @@ async def text_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if status == "PAID":
                 amount = db.credit_deposit(st["dep"])
                 if amount is not None:
+                    await _complete_checkout_intent(context.bot, st["dep"])
                     bal = db.get_account(uid)["balance"] or 0
                     await msg.reply_text(tt(language, "dep_paid", amount=money(amount), bal=money(bal)), parse_mode=HTML)
         except Exception:
@@ -3231,6 +3337,7 @@ async def poll_deposits(context: ContextTypes.DEFAULT_TYPE):
         amount = db.credit_deposit(d["id"])
         if amount is None:
             continue
+        await _complete_checkout_intent(context.bot, d["id"])
         language = lang(d["user_id"])
         bal = db.get_account(d["user_id"])["balance"] or 0
         try:
