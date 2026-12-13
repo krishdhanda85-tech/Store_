@@ -96,6 +96,8 @@ def init_schema():
         c.execute("ALTER TABLE api_resellers ADD COLUMN key_enc TEXT")
     if "bot_ids" not in cols:   # reseller's bot IDs, added by hand by the admin (labels only; money always follows user_id)
         c.execute("ALTER TABLE api_resellers ADD COLUMN bot_ids TEXT")
+    if "request_fingerprint" not in order_cols:
+        c.execute("ALTER TABLE api_reseller_orders ADD COLUMN request_fingerprint TEXT")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_api_resellers_user ON api_resellers(user_id) WHERE user_id IS NOT NULL")
     c.commit()
     try:
@@ -228,18 +230,19 @@ def _extract_key():
 _rate_lock = threading.Lock()
 _rate_hits = {}
 _RATE_WINDOW = 60
-_RATE_LIMIT = 120
+_RATE_LIMIT = 120          # per source IP, all API requests
+_SELLER_RATE_LIMIT = 90    # per authenticated reseller, per minute
 
-def _rate_limited(ip):
-    """Per-IP API request limit; bounded cleanup prevents unbounded memory growth."""
+def _rate_limited(bucket, limit=_RATE_LIMIT):
+    """In-process throttle. Use a shared proxy/WAF limiter for multi-worker deployments."""
     now_ts = time.monotonic()
     with _rate_lock:
-        hits = [t for t in _rate_hits.get(ip, []) if now_ts - t < _RATE_WINDOW]
-        if len(hits) >= _RATE_LIMIT:
-            _rate_hits[ip] = hits
+        hits = [t for t in _rate_hits.get(bucket, []) if now_ts - t < _RATE_WINDOW]
+        if len(hits) >= limit:
+            _rate_hits[bucket] = hits
             return True
         hits.append(now_ts)
-        _rate_hits[ip] = hits
+        _rate_hits[bucket] = hits
         if len(_rate_hits) > 10000:
             cutoff = now_ts - _RATE_WINDOW
             for addr in list(_rate_hits):
@@ -249,6 +252,37 @@ def _rate_limited(ip):
                 else:
                     _rate_hits.pop(addr, None)
         return False
+
+
+def _order_fingerprint(product_id, quantity, customer_ref, contact):
+    payload = {"product_id": int(product_id), "quantity": int(quantity),
+               "customer_ref": customer_ref or "", "contact": contact or ""}
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _idempotent_response(prior, fingerprint):
+    """Replay an earlier order, but reject reusing its key for different order data."""
+    saved = prior["request_fingerprint"] if "request_fingerprint" in prior.keys() else None
+    if saved and not secrets.compare_digest(str(saved), str(fingerprint)):
+        return _error("idempotency_key_reused", 409)
+    return jsonify({"ok": True, "order": _order_json(dict(prior)), "replayed": True})
+
+
+def _encode_orders_cursor(created_at, order_id):
+    raw = (str(created_at) + "\n" + str(order_id)).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _decode_orders_cursor(value):
+    try:
+        raw = base64.urlsafe_b64decode(str(value) + "=" * (-len(str(value)) % 4)).decode()
+        created_at, order_id = raw.split("\n", 1)
+        if not created_at or not order_id or len(created_at) > 80 or len(order_id) > 80:
+            return None
+        return created_at, order_id
+    except Exception:
+        return None
 
 
 PUBLIC_PATHS = {"/api/v1/health", "/api/docs", "/api", "/api/"}
@@ -277,6 +311,8 @@ def auth_reseller():
     c.close()
     if not row:
         return _error("invalid_api_key", 401)
+    if _rate_limited("seller:" + str(row["id"]), _SELLER_RATE_LIMIT):
+        return _error("rate_limit_exceeded", 429)
     g.reseller = dict(row)
     return None
 
@@ -316,9 +352,11 @@ def _api_compat_and_log(resp):
         return resp
     try:
         p = _params()
-        shown = {k: ("***" if k.lower() in ("api_key", "apikey", "key", "token") else str(v)[:40]) for k, v in p.items()}
-        log.warning("API %s %s -> %s params=%s ua=%s", request.method, request.path, resp.status_code, shown,
-                    (request.headers.get("User-Agent") or "")[:60])
+        # Never write customer PII, OTPs, PINs, profile credentials, API keys,
+        # idempotency tokens or arbitrary request payloads into application logs.
+        safe_fields = {"action", "cmd", "method", "product_id", "quantity", "order_id", "id"}
+        shown = {k: (str(v)[:40] if k.lower() in safe_fields else "[redacted]") for k, v in p.items()}
+        log.info("API %s %s -> %s params=%s", request.method, request.path, resp.status_code, shown)
         if resp.is_json:
             data = resp.get_json(silent=True)
             if isinstance(data, dict) and "ok" in data:
@@ -479,6 +517,8 @@ def create_order():
     if pid < 1 or qty < 1 or qty > MAX_QTY:
         return _error(f"quantity_must_be_between_1_and_{MAX_QTY}", 400)
     customer_ref = str(body.get("customer_ref", ""))[:100] or None
+    contact = str(body.get("contact") or body.get("email") or body.get("customer_email") or "").strip()[:200] or None
+    fingerprint = _order_fingerprint(pid, qty, customer_ref, contact)
     idem = request.headers.get("Idempotency-Key", "").strip()[:128] or str(body.get("idempotency_key", "")).strip()[:128] or None
     # Return an existing idempotent order before doing any upstream purchase.
     if idem:
@@ -489,7 +529,7 @@ def create_order():
         ).fetchone()
         check.close()
         if prior:
-            return jsonify({"ok": True, "order": _order_json(dict(prior)), "replayed": True})
+            return _idempotent_response(prior, fingerprint)
 
     # Made-to-order products are queued for the owner instead of being rejected for zero stock.
     # API callers can send email/contact as `contact`, `email`, or `customer_email`.
@@ -511,7 +551,6 @@ def create_order():
         if have < qty:
             is_manual = True
     if is_manual:
-        contact = str(body.get("contact") or body.get("email") or body.get("customer_email") or "").strip()[:200] or None
         if not contact and not customer_ref:
             return _error("contact_or_customer_ref_required_for_made_to_order", 400)
         c = connect()
@@ -520,7 +559,7 @@ def create_order():
             prior = c.execute("SELECT * FROM api_reseller_orders WHERE reseller_id=? AND idempotency_key=?", (g.reseller["id"], idem)).fetchone()
             if prior:
                 c.commit(); c.close()
-                return jsonify({"ok": True, "order": _order_json(dict(prior)), "replayed": True})
+                return _idempotent_response(prior, fingerprint)
         reseller = c.execute("SELECT * FROM api_resellers WHERE id=? AND active=1", (g.reseller["id"],)).fetchone()
         if not reseller:
             c.rollback(); c.close(); return _error("reseller_disabled", 403)
@@ -542,8 +581,8 @@ def create_order():
             c.execute("UPDATE users SET balance=ROUND(COALESCE(balance,0)-?,2) WHERE user_id=?", (amount, linked))
         else:
             c.execute("UPDATE api_resellers SET balance=ROUND(balance-?,2) WHERE id=?", (amount, reseller["id"]))
-        c.execute("INSERT INTO api_reseller_orders(id,reseller_id,product_id,quantity,unit_price,amount,status,items_json,customer_ref,contact,idempotency_key,created_at) VALUES(?,?,?,?,?,?,'processing','[]',?,?,?,?)",
-                  (order_id, reseller["id"], pid, qty, unit, amount, customer_ref, contact, idem, timestamp))
+        c.execute("INSERT INTO api_reseller_orders(id,reseller_id,product_id,quantity,unit_price,amount,status,items_json,customer_ref,contact,idempotency_key,created_at,request_fingerprint) VALUES(?,?,?,?,?,?,'processing','[]',?,?,?,?,?)",
+                  (order_id, reseller["id"], pid, qty, unit, amount, customer_ref, contact, idem, timestamp, fingerprint))
         c.commit(); c.close()
         _notify_owner_mto(order_id, product["name"], qty, amount, reseller["name"], contact, customer_ref)
         return jsonify({"ok": True, "order": {"id": order_id, "product_id": pid, "product_name": product["name"],
@@ -594,7 +633,7 @@ def create_order():
         prior = c.execute("SELECT * FROM api_reseller_orders WHERE reseller_id=? AND idempotency_key=?", (g.reseller["id"], idem)).fetchone()
         if prior:
             c.commit(); c.close()
-            return jsonify({"ok": True, "order": _order_json(dict(prior)), "replayed": True})
+            return _idempotent_response(prior, fingerprint)
     reseller = c.execute("SELECT * FROM api_resellers WHERE id=? AND active=1", (g.reseller["id"],)).fetchone()
     product = c.execute("SELECT id,name,price,active,kind FROM products WHERE id=? AND active=1", (pid,)).fetchone()
     if not reseller:
@@ -626,8 +665,8 @@ def create_order():
         c.execute("UPDATE users SET balance=ROUND(COALESCE(balance,0)-?,2) WHERE user_id=?", (amount, linked))
     else:
         c.execute("UPDATE api_resellers SET balance=ROUND(balance-?,2) WHERE id=?", (amount, reseller["id"]))
-    c.execute("INSERT INTO api_reseller_orders(id,reseller_id,product_id,quantity,unit_price,amount,status,items_json,customer_ref,idempotency_key,created_at) VALUES(?,?,?,?,?,?,'paid',?,?,?,?)",
-              (order_id, reseller["id"], pid, qty, unit, amount, json.dumps([x["link"] for x in stock]), customer_ref, idem, timestamp))
+    c.execute("INSERT INTO api_reseller_orders(id,reseller_id,product_id,quantity,unit_price,amount,status,items_json,customer_ref,idempotency_key,created_at,request_fingerprint) VALUES(?,?,?,?,?,?,'paid',?,?,?,?,?)",
+              (order_id, reseller["id"], pid, qty, unit, amount, json.dumps([x["link"] for x in stock]), customer_ref, idem, timestamp, fingerprint))
     c.commit(); c.close()
     return jsonify({"ok": True, "order": {"id": order_id, "product_id": pid, "product_name": product["name"], "quantity": qty,
                   "unit_price": unit, "amount": amount, "status": "paid", "items": [x["link"] for x in stock], "customer_ref": customer_ref, "created_at": timestamp}, "balance": round(available - amount, 2)}), 201
@@ -645,10 +684,30 @@ def _order_json(o):
 
 @api.get("/api/v1/orders")
 def list_orders():
+    try:
+        limit = max(1, min(100, int(request.args.get("limit", "50"))))
+    except (TypeError, ValueError):
+        return _error("invalid_limit", 400)
+    cursor_value = request.args.get("cursor", "").strip()
     c = connect()
-    rows = c.execute("SELECT * FROM api_reseller_orders WHERE reseller_id=? ORDER BY created_at DESC LIMIT 100", (g.reseller["id"],)).fetchall()
+    if cursor_value:
+        cursor = _decode_orders_cursor(cursor_value)
+        if not cursor:
+            c.close()
+            return _error("invalid_cursor", 400)
+        rows = c.execute("""SELECT * FROM api_reseller_orders
+            WHERE reseller_id=? AND (created_at < ? OR (created_at = ? AND id < ?))
+            ORDER BY created_at DESC, id DESC LIMIT ?""",
+            (g.reseller["id"], cursor[0], cursor[0], cursor[1], limit + 1)).fetchall()
+    else:
+        rows = c.execute("""SELECT * FROM api_reseller_orders WHERE reseller_id=?
+            ORDER BY created_at DESC, id DESC LIMIT ?""", (g.reseller["id"], limit + 1)).fetchall()
     c.close()
-    return jsonify({"ok": True, "orders": [_order_json(dict(r)) for r in rows]})
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    next_cursor = _encode_orders_cursor(rows[-1]["created_at"], rows[-1]["id"]) if has_more and rows else None
+    return jsonify({"ok": True, "orders": [_order_json(dict(r)) for r in rows],
+                    "next_cursor": next_cursor, "has_more": has_more})
 
 
 @api.get("/api/v1/orders/<order_id>")

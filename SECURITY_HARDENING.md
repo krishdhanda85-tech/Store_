@@ -21,3 +21,12 @@ Because encryption now uses only `API_KEY_SECRET`, existing encrypted supplier/r
 
 ## Limits
 The API throttle is in-process and is not shared across workers or restarts. Put a shared rate limiter/WAF in front of a multi-worker production deployment. This patch is code hardening, not a penetration test or a guarantee of security.
+
+
+## Seller API hardening additions
+
+- Authenticated reseller requests are throttled per reseller key as well as per source IP. The in-process limiter is best-effort and is not shared across multiple workers or restarts; use a shared Redis/WAF limiter in a multi-worker deployment.
+- API request logs keep only a small allowlist of non-sensitive identifiers. Credentials, idempotency keys, contact details, OTPs, PINs, profiles and arbitrary request values are redacted.
+- Order-history endpoints support bounded cursor pagination (`limit` 1–100).
+- Idempotency keys are bound to the submitted product, quantity and customer reference/contact. Reusing a key with different order details returns HTTP 409 instead of replaying the earlier order. Existing historical orders without a fingerprint remain replay-compatible.
+- API keys are accepted only in `Authorization` or `X-API-Key` headers. Query-string, form and JSON-body key authentication is intentionally unsupported.

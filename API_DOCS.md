@@ -8,17 +8,18 @@ Open `https://YOUR-DOMAIN/api/docs` for the redesigned interactive developer por
 
 1. Open the Telegram bot → **Reseller API** → create your API key (shown only once, copy it).
 2. Top up your wallet with **Add Funds** in the bot. Orders are paid from this wallet.
-3. Test in your browser:
+3. Test with a client that can send an HTTP header (for example curl or the interactive API docs). API keys are accepted only in request headers; opening a URL directly in a browser address bar will not authenticate.
 
 ```
-https://YOUR-DOMAIN/api/v1/index.php?action=balance&api_key=YOUR_KEY
+curl "https://YOUR-DOMAIN/api/v1/index.php?action=balance" \
+  -H "Authorization: Bearer YOUR_KEY"
 ```
 
-If you see `{"ok":true,"balance":...}`, you are connected. If you see `missing_api_key`, the request did not include the key in a supported header or parameter. If you see `invalid_api_key`, the key was received but is not active in this shop database.
+If you see `{"ok":true,"balance":...}`, you are connected. If you see `missing_api_key`, add the key to the `Authorization` or `X-API-Key` header. If you see `invalid_api_key`, the key is not active in this shop database.
 
 **API URL (paste into your panel URL field):** `https://YOUR-DOMAIN/api/v1/index.php`
 
-Put the key in the panel’s separate **API Key** field. Do not append it to the endpoint URL unless the panel specifically requires query-string authentication.
+Put the key in the panel’s separate **API Key** field. Never append the key to the endpoint URL or send it in form/JSON fields; configure the panel to send it as an HTTP header.
 
 ## 2. Authentication
 
@@ -29,7 +30,8 @@ Send your key in any one of these ways:
 | Bearer header | `Authorization: Bearer YOUR_KEY` |
 | Plain header | `Authorization: YOUR_KEY` |
 | API key header | `X-API-Key: YOUR_KEY` |
-| Query / form / JSON field | `api_key=YOUR_KEY` (also `key`, `token`) |
+
+Query-string, form-field and JSON-body API keys are **not accepted**. This prevents credentials leaking through browser history, proxy logs and request-body logging.
 
 Keys look like `rs_live_...`. Never share your key. If it leaks, regenerate it in the bot (the old key stops working immediately).
 
@@ -43,7 +45,7 @@ Keys look like `rs_live_...`. Never share your key. If it leaks, regenerate it i
 | `balance` | `profile`, `me` | none | Wallet balance |
 | `buy` | `create_order`, `purchase`, `add` | `product_id`, `quantity`, optional `customer_ref`, `idempotency_key` | Place an order |
 | `order` | `status`, `get_order`, `check` | `order_id` | One order and its items |
-| `orders` | `history` | none | Your last 100 orders |
+| `orders` | `history` | optional `limit` (1–100), `cursor` | Paginated order history |
 | `health` | | none | Server check (no key needed) |
 
 Unknown action → `400 unknown_action`.
@@ -56,7 +58,7 @@ Unknown action → `400 unknown_action`.
 | GET | `/api/v1/balance` | Wallet balance |
 | GET | `/api/v1/products` | Products, prices, stock |
 | POST | `/api/v1/orders` | Create order |
-| GET | `/api/v1/orders` | Last 100 orders |
+| GET | `/api/v1/orders?limit=50` | Paginated order history; pass the returned `next_cursor` as `cursor` for the next page |
 | GET | `/api/v1/orders/{order_id}` | One order |
 
 ## 5. Responses
@@ -83,7 +85,8 @@ Unknown action → `400 unknown_action`.
 Request:
 ```
 POST /api/v1/index.php
-action=buy&product_id=1&quantity=2&idempotency_key=order-1001&api_key=YOUR_KEY
+action=buy&product_id=1&quantity=2&idempotency_key=order-1001
+Authorization: Bearer YOUR_KEY
 ```
 or REST:
 ```
@@ -126,7 +129,10 @@ Errors always look like `{"ok": false, "error": "code"}`.
 | 400 | `product_id_and_quantity_must_be_integers` | Bad input |
 | 400 | `quantity_must_be_between_1_and_20` | Quantity out of range |
 | 400 | `unknown_action` | Wrong `action` |
-| 401 | `missing_api_key` / `invalid_api_key` | No key or wrong key |
+| 401 | `missing_api_key` / `invalid_api_key` | Missing header key or wrong/inactive key |
+| 409 | `idempotency_key_reused` | Same idempotency key was reused with different order details |
+| 400 | `invalid_cursor` / `invalid_limit` | Invalid order-history pagination values |
+| 429 | `rate_limit_exceeded` | Per-IP or per-reseller request limit reached; retry after a short wait |
 | 402 | `insufficient_balance` | Wallet too low (reply includes `required` and `balance`) |
 | 403 | `reseller_disabled` | Your access is disabled, contact support |
 | 404 | `product_not_found` / `order_not_found` / `not_found` | Not found or wrong URL |
@@ -154,10 +160,11 @@ import requests
 BASE = "https://YOUR-DOMAIN/api/v1/index.php"
 KEY = "YOUR_KEY"
 
-print(requests.get(BASE, params={"action": "products", "api_key": KEY}).json())
+headers = {"Authorization": f"Bearer {KEY}"}
+print(requests.get(BASE, params={"action": "products"}, headers=headers).json())
 
 r = requests.post(BASE, data={"action": "buy", "product_id": 1, "quantity": 2,
-                              "idempotency_key": "order-1001", "api_key": KEY})
+                              "idempotency_key": "order-1001"}, headers=headers)
 print(r.status_code, r.json())
 ```
 
@@ -167,9 +174,10 @@ $ch = curl_init("https://YOUR-DOMAIN/api/v1/index.php");
 curl_setopt_array($ch, [
   CURLOPT_POST => true,
   CURLOPT_RETURNTRANSFER => true,
+  CURLOPT_HTTPHEADER => ["Authorization: Bearer YOUR_KEY"],
   CURLOPT_POSTFIELDS => http_build_query([
     "action" => "buy", "product_id" => 1, "quantity" => 2,
-    "idempotency_key" => "order-1001", "api_key" => "YOUR_KEY"
+    "idempotency_key" => "order-1001"
   ]),
 ]);
 $res = json_decode(curl_exec($ch), true);
@@ -184,6 +192,8 @@ $res = json_decode(curl_exec($ch), true);
 ## 9. Tips
 
 - Check `balance` before big orders; top up through the bot's **Add Funds**.
+- Order history defaults to 50 records. Use `limit=1..100`; pass `next_cursor` back as `cursor` while `has_more` is true.
+- If a request is retried, reuse the same idempotency key with exactly the same product, quantity and customer reference/contact. Reusing it for different order details returns `409 idempotency_key_reused`.
 - Cache `products` for a short time; stock changes with every sale.
 - Always send an idempotency key on `buy`.
 
