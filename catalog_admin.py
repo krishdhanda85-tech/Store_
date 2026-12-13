@@ -92,6 +92,24 @@ PAGE = r"""{% extends 'base.html' %}{% block body %}
 .cg-bar b{font-size:14px}
 .cg-bar button{width:auto;margin:0;min-height:0;background:linear-gradient(120deg,#7c3aed,#ec4899);color:#fff;border:0;border-radius:16px;padding:12px 18px;font-size:14px;font-weight:700}
 .cg-bar button:disabled{opacity:.45}
+
+/* Digital Store neon theme */
+.cgx{background:#080d0b;color:#eef7f0;border:1px solid #183b25;box-shadow:0 18px 55px #0008}
+.cgx input,.cgx select,.cgx textarea{background:#0e1712;border:1px solid #244331;color:#effff2}
+.cgx input:focus,.cgx select:focus,.cgx textarea:focus{border-color:#70f34b;box-shadow:0 0 0 3px #70f34b22;outline:0}
+.cgx input::placeholder{color:#819889}.cgx label{color:#b8d1bd}.cgx .hint,.cgx .muted{color:#91a99a}
+.cg-hero{background:radial-gradient(circle at 85% 20%,#36d94a55,transparent 32%),linear-gradient(120deg,#0c2515,#07100b 70%);border:1px solid #2e8c3c;box-shadow:inset 0 0 35px #1bd34a18,0 12px 30px #0008}
+.cg-hero .pills span{background:#183d24;border:1px solid #347d3d;color:#caffc7}
+.cg-lbl{color:#9bdc9e}.cg-sup{background:#111d15;border:1px solid #25452d;color:#eaffeb}.cg-sup.on{border-color:#79f34e;box-shadow:0 0 0 2px #79f34e22,0 8px 22px #0008}
+.cg-search input{background:#0e1712}.cg-search i{border-color:#8acb91}.cg-search i:after{background:#8acb91}
+.cg-chip{background:#14251a;color:#c5dfc9;border:1px solid #294b31}.cg-chip.on{background:#75ed43;color:#071008;border-color:#75ed43}
+.cg-set{background:#101a13;border:1px solid #25452d}.cg-set summary b{background:linear-gradient(120deg,#4bcf36,#a2f34d);color:#071008}
+.cc{background:linear-gradient(145deg,#17251a,#0b120d 72%);border:1px solid #2b5133;box-shadow:inset 0 1px #ffffff0b,0 8px 18px #0005}
+.cc.on{box-shadow:0 0 0 2px #7df34d,0 0 24px #51d83a33}.cc.on .tick{background:#7df34d;border-color:#7df34d;color:#071008}
+.cc .pf{background:#1d3d22;color:#baff9c}.cg-newcat button,.cg-tools button{background:#183321;color:#d9f8d6;border:1px solid #315a38}
+.cg-own .go,.cg-bar button{background:linear-gradient(110deg,#58d833,#a0f34c);color:#071008;border:0;box-shadow:0 5px 18px #62e83b33}
+.cg-bar .in{background:#101a13;color:#f0fff0;border:1px solid #37633b;box-shadow:0 12px 32px #000b}.cg-bar small{color:#a9c9ad}
+@media(max-width:640px){.cgx{padding:12px 9px}.cg-hero b{font-size:29px}.cg-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.cc{min-height:165px;padding:11px}}
 </style>
 
 {% if not sups %}<div class="card">No supplier connected yet. <a href="{{ url_for('suppliers_admin.suppliers') }}">Add a supplier</a> first.</div>

@@ -718,6 +718,20 @@ d.addEventListener('keydown',function(e){
 .srow form{margin:0}
 .srow button{margin:0}
 .note{background:#f0b84a22;border:1px solid #f0b84a77;border-radius:10px;padding:10px 12px;margin-bottom:14px;font-size:14px}
+/* Digital Store neon products workspace */
+.prod{background:linear-gradient(145deg,#121b15,#0b110d);border:1px solid #294b32;border-radius:16px;box-shadow:0 10px 26px #0005}
+.prod>summary{padding:16px}.prod[open]>summary{border-color:#294b32}
+.pn b{color:#f1fff1}.pn small{color:#9bb39e}.pm .pr{color:#b9ff9b}
+.pill.ok,.pf.good{background:#173b20;color:#aaff91}.pill.low,.pf.warn{background:#42351a;color:#ffd27a}.pill.out,.pf.bad{background:#40201d;color:#ff9b8d}
+.pbody{color:#eaf5eb}.sec{border-color:#2b4230}.sec h4{color:#c9f4c5}
+.prod input,.prod select,.prod textarea,.pbar input{background:#0b140e;color:#efffef;border:1px solid #2a4b32;border-radius:10px}
+.prod input:focus,.prod select:focus,.prod textarea:focus,.pbar input:focus{outline:0;border-color:#79ef4b;box-shadow:0 0 0 3px #79ef4b22}
+.prod button:not(.chip):not(.cpc){background:linear-gradient(110deg,#55d936,#a0f34d);color:#071008;border:0;border-radius:10px;font-weight:800}
+.prod button.red{background:#6a2925;color:#fff}.chip,.cpc{background:#18291c;color:#d8f6d6;border:1px solid #315438}.cpc.on{background:#79ef4b;color:#071008}
+.sub{background:#0d1710;border-color:#294b32}.sub>summary{color:#c8e8c9}.sub>div{color:#eaf5eb}
+.srow{border-color:#294b32}.profit{background:#17271b;color:#d9f7d8}.profit.good{background:#173b20;color:#aaff91}.profit.bad{background:#40201d;color:#ff9b8d}
+.sumline span{background:#111c14;border-color:#294b32;color:#c7e6c8}.sumline span.w{color:#ffd27a}.sumline span.b{color:#ff9b8d}
+.note{background:#3c3219;border-color:#75602b;color:#ffe1a1}
 </style>
 {% set ns = namespace(out=0, nc=0) %}
 {% for p in products %}{% set u0 = p.cost if p.cost is not none else p.api_cost %}{% if u0 is not number %}{% set ns.nc = ns.nc + 1 %}{% endif %}{% if p.kind != 'manual' and p.stock == 0 %}{% set ns.out = ns.out + 1 %}{% endif %}{% endfor %}

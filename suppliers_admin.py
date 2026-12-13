@@ -6,7 +6,21 @@ from flask import Blueprint, request, redirect, url_for, flash
 admin_suppliers = Blueprint("suppliers_admin", __name__)
 
 PAGE = r"""{% extends 'base.html' %}{% block body %}
-<h2>Suppliers API</h2>
+<style>
+.supplier-page{color:#edf7ee}
+.supplier-page .card{background:linear-gradient(145deg,#111b14,#0b110d);border:1px solid #24452d;border-radius:18px;box-shadow:0 12px 30px #0005;padding:18px;margin:0 0 14px}
+.supplier-page h2,.supplier-page h3{color:#f2fff1}.supplier-page .muted{color:#9bb49f}
+.supplier-page label{color:#c7dfca}.supplier-page input,.supplier-page select,.supplier-page textarea{background:#0b140e;color:#efffef;border:1px solid #2a4b32;border-radius:10px}
+.supplier-page input:focus,.supplier-page select:focus,.supplier-page textarea:focus{outline:0;border-color:#79ef4b;box-shadow:0 0 0 3px #79ef4b22}
+.supplier-page button{background:linear-gradient(110deg,#55d936,#a0f34d);color:#071008;border:0;border-radius:10px;font-weight:800}
+.supplier-page button.grey{background:#26352a;color:#e9f8e9}.supplier-page button.red{background:#6a2925;color:#fff}
+.supplier-page details.sub{background:#0d1710;border:1px solid #294b32;border-radius:14px;padding:12px}
+.supplier-page details.sub>div{padding-top:12px}.supplier-page a{color:#8cf36a}
+.supplier-page .status{display:inline-block;padding:3px 9px;border-radius:99px;background:#183d20;color:#aaff91}
+@media(max-width:640px){.supplier-page .card{padding:13px;border-radius:14px}}
+</style>
+<div class="supplier-page">
+<h2>Supplier Connections</h2>
 <p class="muted">Add as many supplier APIs as you want. On each product you then choose which supplier it is bought from
 (or let the bot pick the cheapest one that has stock). API keys are stored encrypted and never shown again.</p>
 
@@ -57,6 +71,7 @@ PAGE = r"""{% extends 'base.html' %}{% block body %}
 <p>1. Add your suppliers here. &nbsp; 2. Open <a href="{{ url_for('products') }}">Products</a> and, under a product, add the supplier product(s) that sell it.
 &nbsp; 3. Choose <b>I choose the supplier</b> or <b>Cheapest</b>. Your selling price stays the one you set.</p>
 <p class="muted" style="margin:0">Example: Gemini costs 0.37 at supplier A and 0.50 at supplier B. Link both, choose A first, keep the fallback on.</p></div>
+</div>
 {% endblock %}"""
 
 
