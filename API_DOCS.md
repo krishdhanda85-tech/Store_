@@ -74,7 +74,7 @@ Unknown action → `400 unknown_action`.
   ]
 }
 ```
-`price` is your price (your discount already applied). Only `auto` (instant delivery) products can be bought through the API.
+`price` is your price (your discount already applied). `original_price` is the normal shop price, `discount_percent` is your saving, and `price_tiers` lists bulk prices (`min_qty` → `price`) when the shop gave you quantity discounts. The final unit price is calculated from the quantity you order. Only `auto` (instant delivery) products can be bought through the API.
 
 ### Balance
 ```json

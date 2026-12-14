@@ -82,7 +82,29 @@ def init_schema():
       id INTEGER PRIMARY KEY CHECK(id=1), online INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
     );
     INSERT OR IGNORE INTO api_shop_presence(id,online,updated_at) VALUES(1,0,CURRENT_TIMESTAMP);
+    CREATE TABLE IF NOT EXISTS reseller_price_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reseller_id INTEGER NOT NULL DEFAULT 0,      -- 0 = all resellers
+      product_id INTEGER NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'percent',        -- 'percent' (off shop price) or 'fixed' (exact unit price)
+      value REAL NOT NULL,
+      min_qty INTEGER NOT NULL DEFAULT 1,          -- rule applies when order quantity >= min_qty
+      active INTEGER NOT NULL DEFAULT 1,
+      note TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE(reseller_id, product_id, min_qty)
+    );
+    CREATE INDEX IF NOT EXISTS idx_rpr_product ON reseller_price_rules(product_id, active);
+    CREATE TABLE IF NOT EXISTS reseller_hidden_products (
+      reseller_id INTEGER NOT NULL DEFAULT 0,      -- 0 = hidden from all resellers
+      product_id INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY(reseller_id, product_id)
+    );
     """)
+    rule_cols = [r[1] for r in c.execute("PRAGMA table_info(reseller_price_rules)").fetchall()]
+    if "valid_until" not in rule_cols:   # optional last day (YYYY-MM-DD) of a discount rule
+        c.execute("ALTER TABLE reseller_price_rules ADD COLUMN valid_until TEXT")
     order_cols = [r[1] for r in c.execute("PRAGMA table_info(api_reseller_orders)").fetchall()]
     if "contact" not in order_cols:
         c.execute("ALTER TABLE api_reseller_orders ADD COLUMN contact TEXT")
@@ -106,6 +128,69 @@ def init_schema():
     except Exception:
         log.exception("profit tracking setup failed")
     c.close()
+
+
+
+# ---------------------------------------------------------------------------
+# Per-product reseller pricing
+# Priority: rule for this reseller+product  >  rule for ALL resellers+product  >  reseller's global discount %.
+# Several rules can exist for one product (different min_qty = bulk tiers); the highest min_qty that the
+# order quantity reaches wins. 'percent' = % off the shop price, 'fixed' = exact unit price.
+# ---------------------------------------------------------------------------
+def _rule_price(base, mode, value):
+    base = float(base)
+    value = float(value)
+    if mode == "fixed":
+        return round(max(0.01, value), 2)
+    return round(base * (1 - max(0.0, min(90.0, value)) / 100), 2)
+
+
+def _rules_for(c, reseller_id, pid):
+    try:
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        return c.execute("SELECT reseller_id,mode,value,min_qty FROM reseller_price_rules "
+                         "WHERE active=1 AND product_id=? AND reseller_id IN (?,0) "
+                         "AND (valid_until IS NULL OR valid_until='' OR valid_until>=?) ORDER BY min_qty",
+                         (int(pid), int(reseller_id), today)).fetchall()
+    except sqlite3.OperationalError:      # table not created yet
+        return []
+
+
+
+def hidden_ids(c, reseller_id):
+    """Product ids this reseller must not see or buy (hidden for them or for everybody)."""
+    try:
+        return {int(r[0]) for r in c.execute("SELECT product_id FROM reseller_hidden_products WHERE reseller_id IN (?,0)",
+                                             (int(reseller_id),)).fetchall()}
+    except sqlite3.OperationalError:
+        return set()
+
+
+def unit_price(c, reseller_id, pid, base, global_discount, qty=1):
+    """Return the unit price this reseller pays for `qty` pieces of product `pid`."""
+    base = float(base)
+    rules = _rules_for(c, reseller_id, pid)
+    for owner in (int(reseller_id), 0):                     # specific reseller first, then everybody
+        best = None
+        for r in rules:
+            if int(r["reseller_id"]) == owner and int(r["min_qty"] or 1) <= int(qty):
+                best = r                                     # rows are ordered by min_qty -> keep the highest reached
+        if best is not None:
+            return _rule_price(base, best["mode"], best["value"])
+    gd = max(0.0, min(90.0, float(global_discount or 0)))
+    return round(base * (1 - gd / 100), 2)
+
+
+def price_tiers(c, reseller_id, pid, base, global_discount):
+    """List of {min_qty, price} for the products API (min_qty 1 first)."""
+    rules = _rules_for(c, reseller_id, pid)
+    qtys = sorted({int(r["min_qty"] or 1) for r in rules} | {1})
+    out, last = [], None
+    for q in qtys:
+        pr = unit_price(c, reseller_id, pid, base, global_discount, q)
+        if pr != last:
+            out.append({"min_qty": q, "price": pr}); last = pr
+    return out
 
 
 def _fernet():
@@ -488,22 +573,31 @@ def products():
         provider_stock = {int(r["product_id"]): int(r["provider_stock"] or 0) for r in provider_rows}
     except sqlite3.OperationalError:
         provider_stock = {}
-    c.close()
     discount = max(0.0, min(90.0, float(g.reseller.get("price_discount") or 0)))
+    rid = int(g.reseller["id"])
+    hidden = hidden_ids(c, rid)
     out = []
     for r in rows:
+        if int(r["id"]) in hidden:
+            continue
         stock = int(r["local_stock"] or 0) + provider_stock.get(int(r["id"]), 0)
         is_auto = str(r["kind"] or "").lower() in ("auto", "automatic")
         oos_mto = OOS_MTO and is_auto and stock <= 0      # sold out -> you make it by hand
         is_manual = (not is_auto) or oos_mto
-        unit = round(float(r["price"]) * (1 - discount / 100), 2)
+        unit = unit_price(c, rid, r["id"], r["price"], discount, 1)
+        tiers = price_tiers(c, rid, r["id"], r["price"], discount)
+        base_price = round(float(r["price"]), 2)
+        off = round((1 - unit / base_price) * 100, 1) if base_price > 0 and unit < base_price else 0
         out.append({"id": r["id"], "name": r["name"], "description": r["description"],
                     "category": r["category"], "kind": r["kind"], "price": unit,
+                    "original_price": base_price, "discount_percent": off,
+                    "price_tiers": tiers,
                     # Many reseller bots/panels treat stock <= 0 (including -1) as OUT OF STOCK,
                     # so made-to-order products report a positive number. Change with env MTO_STOCK.
                     "stock": (MTO_STOCK if is_manual else stock), "available": (True if is_manual else bool(stock > 0)),
                     "made_to_order": is_manual,
                     "stock_note": ("made_to_order" if is_manual else None)})
+    c.close()
     return jsonify({"ok": True, "currency": "shop_balance_units", "products": out})
 
 @api.post("/api/v1/orders")
@@ -535,8 +629,9 @@ def create_order():
     # API callers can send email/contact as `contact`, `email`, or `customer_email`.
     c = connect()
     product = c.execute("SELECT id,name,price,active,kind FROM products WHERE id=? AND active=1", (pid,)).fetchone()
+    blocked = pid in hidden_ids(c, g.reseller["id"])
     c.close()
-    if not product:
+    if not product or blocked:
         return _error("product_not_found", 404)
     is_manual = str(product["kind"] or "").lower() not in ("auto", "automatic")
     if not is_manual and OOS_MTO:
@@ -563,8 +658,7 @@ def create_order():
         reseller = c.execute("SELECT * FROM api_resellers WHERE id=? AND active=1", (g.reseller["id"],)).fetchone()
         if not reseller:
             c.rollback(); c.close(); return _error("reseller_disabled", 403)
-        discount = max(0.0, min(90.0, float(reseller["price_discount"] or 0)))
-        unit = round(float(product["price"]) * (1 - discount / 100), 2)
+        unit = unit_price(c, reseller["id"], pid, product["price"], reseller["price_discount"], qty)
         amount = round(unit * qty, 2)
         linked = reseller["user_id"]
         if linked:
@@ -610,8 +704,11 @@ def create_order():
                     need = max(0, qty - int(local_count or 0))
                     if need:
                         # Do not spend upstream funds if this reseller cannot pay.
-                        discount_check = max(0.0, min(90.0, float(g.reseller.get("price_discount") or 0)))
-                        unit_check = round(float(p_row["price"]) * (1 - discount_check / 100), 2)
+                        _pc = connect()
+                        try:
+                            unit_check = unit_price(_pc, g.reseller["id"], pid, p_row["price"], g.reseller.get("price_discount"), qty)
+                        finally:
+                            _pc.close()
                         amount_check = round(unit_check * qty, 2)
                         linked_user = g.reseller.get("user_id")
                         available_check = wallet_balance(linked_user) if linked_user else float(g.reseller["balance"])
@@ -646,8 +743,7 @@ def create_order():
     if len(stock) != qty:
         c.rollback(); c.close(); return _error("insufficient_stock", 409)
     import cdk_portal; stock = cdk_portal.expand_rows(c, stock, "reseller " + str(g.reseller["id"]))   # CDK:<days> stock -> fresh key
-    discount = max(0.0, min(90.0, float(reseller["price_discount"] or 0)))
-    unit = round(float(product["price"]) * (1 - discount / 100), 2)
+    unit = unit_price(c, reseller["id"], pid, product["price"], reseller["price_discount"], qty)
     amount = round(unit * qty, 2)
     linked = reseller["user_id"]
     if linked:   # wallet topped up through the bot's Add Funds

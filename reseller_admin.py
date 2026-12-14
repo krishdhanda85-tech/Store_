@@ -6,6 +6,15 @@ from flask import Blueprint, request, redirect, url_for, flash, render_template_
 
 admin_api = Blueprint('reseller_admin', __name__)
 
+
+def _clean_date(v):
+    """'YYYY-MM-DD' or None."""
+    from datetime import datetime
+    try:
+        return datetime.strptime((v or '').strip(), '%Y-%m-%d').strftime('%Y-%m-%d')
+    except ValueError:
+        return None
+
 PAGE = r"""{% extends 'base.html' %}{% block body %}
 <style>
 .api-hero{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;flex-wrap:wrap;padding:22px;border-radius:18px;background:linear-gradient(135deg,#102b35,#142034);color:#f5fbff;margin-bottom:18px;border:1px solid #294353}
@@ -64,6 +73,44 @@ PAGE = r"""{% extends 'base.html' %}{% block body %}
 {% else %}<span class="badge">{{o.status}}</span><details><summary>Delivered details</summary><p><b>OTP:</b> <code>{{o.otp_text or '—'}}</code></p><p><b>Profile:</b> <pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{o.profile_text or '—'}}</pre></p><p><b>PIN:</b> <code>{{o.pin_text or '—'}}</code></p></details>{% endif %}</td></tr>
 {% else %}<tr><td colspan="7"><div class="api-empty">No made-to-order reseller orders yet.</div></td></tr>{% endfor %}
 </table></div><p class="api-note">The reseller bot must poll <code>GET /api/v1/orders/ORDER_ID</code>: status <code>otp_ready</code> means send OTP; status <code>completed</code> means send profile and PIN. It can check <code>GET /api/v1/seller-status</code> for online/offline.</p></section>
+<section class="api-card" style="margin-bottom:16px"><h3>🏷️ Special product discounts</h3>
+<p class="sub">Sirf kuch products pe discount do — kisi ek reseller ko ya sab resellers ko. Yeh reseller ke normal “Discount %” se upar chalta hai. Bulk discount ke liye <b>Min qty</b> badhao (e.g. 1 pe 5%, 10 pe 15%).</p>
+<form method="post" class="api-form"><input type="hidden" name="action" value="rule_add">
+<div><label>Reseller</label><select name="rule_reseller"><option value="0">All resellers</option>{% for r in rows %}<option value="{{r.id}}">{{r.name}} (#{{r.id}})</option>{% endfor %}</select></div>
+<div><label>Product</label><select name="rule_product" required>{% for p in rule_products %}<option value="{{p.id}}">{{p.name}} — ${{'%.2f'|format(p.price)}}{{ '' if p.active else ' (off)' }}</option>{% endfor %}</select></div>
+<div><label>Discount type</label><select name="rule_mode"><option value="percent">Percent off (%)</option><option value="fixed">Fixed price per piece ($)</option></select></div>
+<div><label>Value</label><input name="rule_value" type="number" step="0.01" min="0.01" required placeholder="e.g. 10 or 1.50"></div>
+<div><label>Min quantity <span class="muted">(1 = always)</span></label><input name="rule_min_qty" type="number" min="1" max="1000" value="1"></div>
+<div><label>Note <span class="muted">(optional)</span></label><input name="rule_note" maxlength="120" placeholder="e.g. Eid offer"></div>
+<div><label>Valid until <span class="muted">(optional, last day)</span></label><input name="rule_until" type="date"></div>
+<div style="display:flex;align-items:end"><button type="submit">Save discount rule</button></div></form>
+<details style="margin-top:14px"><summary><b>Poori category pe discount ek saath</b></summary>
+<form method="post" class="api-form" style="margin-top:10px"><input type="hidden" name="action" value="rule_add_category">
+<div><label>Reseller</label><select name="rule_reseller"><option value="0">All resellers</option>{% for r in rows %}<option value="{{r.id}}">{{r.name}} (#{{r.id}})</option>{% endfor %}</select></div>
+<div><label>Category</label><select name="rule_category" required>{% for cat in rule_categories %}<option value="{{cat}}">{{cat}}</option>{% endfor %}</select></div>
+<div><label>Percent off (%)</label><input name="rule_value" type="number" step="0.1" min="0.1" max="90" required></div>
+<div><label>Min quantity</label><input name="rule_min_qty" type="number" min="1" max="1000" value="1"></div>
+<div><label>Note</label><input name="rule_note" maxlength="120"></div>
+<div><label>Valid until</label><input name="rule_until" type="date"></div>
+<div class="wide"><button type="submit" onclick="return confirm('Is category ke har active product pe rule lagega. Continue?')">Apply to whole category</button></div></form></details>
+<div class="scroll api-table" style="margin-top:14px"><table>
+<tr><th>Reseller</th><th>Product</th><th>Shop price</th><th>Rule</th><th>Min qty</th><th>Reseller pays</th><th>Valid until</th><th>Note</th><th></th></tr>
+{% for x in rules %}<tr class="{{ '' if x.active else 'muted' }}"><td>{{ x.reseller_name }}</td><td>{{ x.product_name }}</td><td>${{'%.2f'|format(x.base)}}</td>
+<td>{% if x.mode=='fixed' %}Fixed ${{'%.2f'|format(x.value)}}{% else %}{{ '%g'|format(x.value) }}% off{% endif %}</td><td>{{ x.min_qty }}+</td>
+<td><b>${{'%.2f'|format(x.pays)}}</b>{% if x.pays > x.base %} <span class="badge" style="background:#fde2e2;color:#a12424">above shop price</span>{% endif %}</td><td>{% if x.valid_until %}{{ x.valid_until }}{% if x.expired %} <span class="badge" style="background:#fde2e2;color:#a12424">expired</span>{% endif %}{% else %}—{% endif %}</td><td>{{ x.note or '' }}</td>
+<td style="white-space:nowrap"><form method="post" class="inline"><input type="hidden" name="action" value="rule_toggle"><input type="hidden" name="rule_id" value="{{x.id}}"><button class="{{ 'red' if x.active else 'green' }}">{{ 'Pause' if x.active else 'Resume' }}</button></form>
+<form method="post" class="inline" onsubmit="return confirm('Delete this discount rule?')"><input type="hidden" name="action" value="rule_delete"><input type="hidden" name="rule_id" value="{{x.id}}"><button class="red">Delete</button></form></td></tr>
+{% else %}<tr><td colspan="9"><div class="api-empty">No special discounts yet.</div></td></tr>{% endfor %}
+</table></div>
+<p class="api-note">Priority: <b>is reseller + product ka rule</b> → <b>All resellers + product ka rule</b> → reseller ka normal Discount %. Reseller ko API (<code>/api/v1/products</code>) me discounted <code>price</code>, <code>original_price</code>, <code>discount_percent</code> aur <code>price_tiers</code> dikhte hain.</p></section>
+<section class="api-card" style="margin-bottom:16px"><h3>🙈 Hide products from resellers</h3>
+<p class="sub">Jo product kisi reseller ko nahi dikhana, yahan chhupa do. Hidden product API list me nahi aata aur order bhi nahi ho sakta.</p>
+<form method="post" class="api-form"><input type="hidden" name="action" value="hide_add">
+<div><label>Reseller</label><select name="hide_reseller"><option value="0">All resellers</option>{% for r in rows %}<option value="{{r.id}}">{{r.name}} (#{{r.id}})</option>{% endfor %}</select></div>
+<div><label>Product</label><select name="hide_product" required>{% for p in rule_products %}<option value="{{p.id}}">{{p.name}}</option>{% endfor %}</select></div>
+<div class="wide"><button type="submit">Hide product</button></div></form>
+<div class="rs-chips" style="margin-top:12px">{% for h in hidden %}<form method="post" class="rs-chip"><input type="hidden" name="action" value="hide_remove"><input type="hidden" name="hide_reseller" value="{{h.reseller_id}}"><input type="hidden" name="hide_product" value="{{h.product_id}}"><span>{{h.product_name}} → <b>{{h.reseller_name}}</b></span><button title="Show again" aria-label="Show again">×</button></form>{% else %}<span class="rs-none">Nothing hidden.</span>{% endfor %}</div></section>
+<section class="api-card" style="margin-bottom:16px"><h3>📥 Reseller orders export</h3><p class="sub">Saare reseller orders (date, reseller, product, qty, price, amount, status) CSV me download karo.</p><a href="{{ url_for('reseller_admin.orders_csv') }}"><button type="button" style="max-width:240px">Download CSV</button></a></section>
 <section class="rs-wrap">
 <div class="rs-head"><div><h3>Reseller accounts</h3><p class="sub">Each reseller is matched by <b>API key → Telegram ID → bot wallet</b>. The name is only a label.</p></div></div>
 <div class="rs-stats">
@@ -93,7 +140,7 @@ PAGE = r"""{% extends 'base.html' %}{% block body %}
 {% if not r.user_id %}<form method="post"><label>Link bot wallet</label><div class="rs-row"><input type="hidden" name="action" value="link"><input type="hidden" name="reseller_id" value="{{r.id}}"><input name="user_id" type="number" required placeholder="Telegram ID" aria-label="Telegram ID"><button>Link</button></div></form>{% endif %}
 <form method="post"><input type="hidden" name="action" value="toggle"><input type="hidden" name="reseller_id" value="{{r.id}}"><button class="rs-toggle {{ 'red' if r.active else 'green' }}">{{'Disable access' if r.active else 'Enable access'}}</button></form>
 </div>
-<div class="rs-foot">ID #{{r.id}} · created {{ (r.created_at or '')[:10] }}</div>
+<div class="rs-foot">📦 {{ r.orders }} orders · 💸 spent ${{ '%.2f'|format(r.spent) }}{% if r.last_order %} · last order {{ r.last_order[:10] }}{% endif %}<br>ID #{{r.id}} · created {{ (r.created_at or '')[:10] }}</div>
 </article>
 {% else %}<div class="api-empty">No resellers yet. Create your first reseller above.</div>{% endfor %}
 </div></section>
@@ -272,6 +319,82 @@ def register(app, db):
                     d = max(0.0, min(90.0, d))
                     c.execute('UPDATE api_resellers SET price_discount=? WHERE id=?', (d, rid))
                     c.commit(); flash('Discount updated.')
+                elif action == 'rule_add':
+                    reseller_api.init_schema()
+                    try:
+                        rr = int(request.form.get('rule_reseller', '0') or 0)
+                        pid = int(request.form.get('rule_product', '0') or 0)
+                        val = float(request.form.get('rule_value', '0') or 0)
+                        mq = max(1, min(1000, int(request.form.get('rule_min_qty', '1') or 1)))
+                    except ValueError:
+                        rr, pid, val, mq = 0, 0, 0, 1
+                    mode = 'fixed' if request.form.get('rule_mode') == 'fixed' else 'percent'
+                    note = request.form.get('rule_note', '').strip()[:120] or None
+                    until = _clean_date(request.form.get('rule_until'))
+                    prod = c.execute('SELECT price FROM products WHERE id=?', (pid,)).fetchone()
+                    if not prod or val <= 0:
+                        flash('Product and a value above 0 are required.', 'err')
+                    elif mode == 'percent' and val > 90:
+                        flash('Percent discount can be 90% at most.', 'err')
+                    elif rr and not c.execute('SELECT 1 FROM api_resellers WHERE id=?', (rr,)).fetchone():
+                        flash('Reseller not found.', 'err')
+                    else:
+                        c.execute('INSERT INTO reseller_price_rules(reseller_id,product_id,mode,value,min_qty,active,note,created_at,valid_until) VALUES(?,?,?,?,?,1,?,?,?) '
+                                  'ON CONFLICT(reseller_id,product_id,min_qty) DO UPDATE SET mode=excluded.mode,value=excluded.value,active=1,note=excluded.note,valid_until=excluded.valid_until',
+                                  (rr, pid, mode, val, mq, note, db._now(), until))
+                        c.commit()
+                        if mode == 'fixed' and val >= float(prod['price'] or 0):
+                            flash('Saved — but this fixed price is NOT lower than the shop price.', 'err')
+                        else:
+                            flash('Discount rule saved.')
+                elif action == 'rule_add_category':
+                    reseller_api.init_schema()
+                    try:
+                        rr = int(request.form.get('rule_reseller', '0') or 0)
+                        val = float(request.form.get('rule_value', '0') or 0)
+                        mq = max(1, min(1000, int(request.form.get('rule_min_qty', '1') or 1)))
+                    except ValueError:
+                        rr, val, mq = 0, 0, 1
+                    cat = request.form.get('rule_category', '').strip()
+                    note = request.form.get('rule_note', '').strip()[:120] or None
+                    until = _clean_date(request.form.get('rule_until'))
+                    prods = c.execute('SELECT id FROM products WHERE active=1 AND category=?', (cat,)).fetchall()
+                    if not cat or not prods or val <= 0 or val > 90:
+                        flash('Pick a category with products and a percent between 0.1 and 90.', 'err')
+                    elif rr and not c.execute('SELECT 1 FROM api_resellers WHERE id=?', (rr,)).fetchone():
+                        flash('Reseller not found.', 'err')
+                    else:
+                        for pr in prods:
+                            c.execute('INSERT INTO reseller_price_rules(reseller_id,product_id,mode,value,min_qty,active,note,created_at,valid_until) VALUES(?,?,?,?,?,1,?,?,?) '
+                                      'ON CONFLICT(reseller_id,product_id,min_qty) DO UPDATE SET mode=excluded.mode,value=excluded.value,active=1,note=excluded.note,valid_until=excluded.valid_until',
+                                      (rr, pr['id'], 'percent', val, mq, note, db._now(), until))
+                        c.commit()
+                        flash('%g%% discount applied to %d products in "%s".' % (val, len(prods), cat))
+                elif action in ('hide_add', 'hide_remove'):
+                    reseller_api.init_schema()
+                    try:
+                        rr, pid = int(request.form.get('hide_reseller', '0') or 0), int(request.form.get('hide_product', '0') or 0)
+                    except ValueError:
+                        rr, pid = 0, 0
+                    if pid <= 0:
+                        flash('Pick a product.', 'err')
+                    elif action == 'hide_add':
+                        c.execute('INSERT OR IGNORE INTO reseller_hidden_products(reseller_id,product_id,created_at) VALUES(?,?,?)', (rr, pid, db._now()))
+                        c.commit(); flash('Product hidden from resellers.')
+                    else:
+                        c.execute('DELETE FROM reseller_hidden_products WHERE reseller_id=? AND product_id=?', (rr, pid))
+                        c.commit(); flash('Product is visible again.')
+                elif action in ('rule_toggle', 'rule_delete'):
+                    try: xid = int(request.form.get('rule_id', '0'))
+                    except ValueError: xid = 0
+                    try:
+                        if action == 'rule_delete':
+                            c.execute('DELETE FROM reseller_price_rules WHERE id=?', (xid,)); flash('Rule deleted.')
+                        else:
+                            c.execute('UPDATE reseller_price_rules SET active=CASE active WHEN 1 THEN 0 ELSE 1 END WHERE id=?', (xid,)); flash('Rule updated.')
+                        c.commit()
+                    except Exception:
+                        flash('Could not update the rule.', 'err')
                 elif action == 'toggle':
                     try: rid = int(request.form.get('reseller_id', '0'))
                     except ValueError: rid = 0
@@ -285,8 +408,51 @@ def register(app, db):
         c = db.conn()
         rows = c.execute('SELECT r.id,r.name,r.balance,r.active,r.price_discount,r.created_at,r.user_id,r.bot_ids,COALESCE(u.balance,0) AS wallet '
                          'FROM api_resellers r LEFT JOIN users u ON u.user_id=r.user_id ORDER BY r.id DESC').fetchall()
-        c.close()
         rows = [dict(r) for r in rows]
+        try:
+            rule_products = [dict(r) for r in c.execute('SELECT id,name,price,active FROM products ORDER BY active DESC,id').fetchall()]
+        except Exception:
+            rule_products = []
+        from datetime import datetime as _dt, timezone as _tz
+        today_str = _dt.now(_tz.utc).strftime('%Y-%m-%d')
+        rules = []
+        rname_map = {r['id']: r['name'] for r in rows}
+        try:
+            rname = rname_map
+            for x in c.execute('SELECT x.*,p.name AS product_name,p.price AS base FROM reseller_price_rules x JOIN products p ON p.id=x.product_id ORDER BY x.product_id,x.reseller_id,x.min_qty').fetchall():
+                x = dict(x)
+                x['reseller_name'] = 'All resellers' if not x['reseller_id'] else rname.get(x['reseller_id'], '#%s' % x['reseller_id'])
+                x['base'] = float(x['base'] or 0)
+                x['pays'] = reseller_api._rule_price(x['base'], x['mode'], x['value'])
+                x['expired'] = bool(x.get('valid_until')) and x['valid_until'] < today_str
+                rules.append(x)
+        except Exception:
+            rules = []
+        rule_categories = []
+        hidden = []
+        try:
+            rule_categories = [r[0] for r in c.execute("SELECT DISTINCT category FROM products WHERE active=1 AND COALESCE(category,'')!='' ORDER BY category").fetchall()]
+        except Exception:
+            pass
+        try:
+            for h in c.execute('SELECT h.reseller_id,h.product_id,p.name AS product_name FROM reseller_hidden_products h JOIN products p ON p.id=h.product_id ORDER BY h.product_id').fetchall():
+                h = dict(h)
+                h['reseller_name'] = 'All resellers' if not h['reseller_id'] else rname_map.get(h['reseller_id'], '#%s' % h['reseller_id'])
+                hidden.append(h)
+        except Exception:
+            hidden = []
+        stats = {}
+        try:
+            for st in c.execute('SELECT reseller_id,COUNT(*) n,COALESCE(SUM(amount),0) a,MAX(created_at) last FROM api_reseller_orders GROUP BY reseller_id').fetchall():
+                stats[st['reseller_id']] = st
+        except Exception:
+            pass
+        for r in rows:
+            st = stats.get(r['id'])
+            r['orders'] = int(st['n']) if st else 0
+            r['spent'] = float(st['a']) if st else 0.0
+            r['last_order'] = st['last'] if st else None
+        c.close()
         linked_names = {(r['name'] or '').strip().lower() for r in rows if r['user_id']}
         wallet_ids = {str(r['user_id']) for r in rows if r['user_id']}
         for r in rows:
@@ -315,7 +481,27 @@ def register(app, db):
         finally:
             oc.close()
         import web
-        return web.render_str(PAGE, rows=rows, mto_orders=mto_orders, online=online, presence_updated=presence_updated)
+        return web.render_str(PAGE, rows=rows, rules=rules, rule_products=rule_products, rule_categories=rule_categories, hidden=hidden, mto_orders=mto_orders, online=online, presence_updated=presence_updated)
+    @admin_api.route('/reseller-admin/orders.csv')
+    def orders_csv():
+        import csv, io
+        from flask import Response
+        oc = reseller_api.connect()
+        try:
+            rows = oc.execute("""SELECT o.created_at,o.id,r.name AS reseller,p.name AS product,o.quantity,o.unit_price,o.amount,o.status,o.customer_ref
+                FROM api_reseller_orders o LEFT JOIN api_resellers r ON r.id=o.reseller_id LEFT JOIN products p ON p.id=o.product_id
+                ORDER BY o.created_at DESC""").fetchall()
+        finally:
+            oc.close()
+        buf = io.StringIO(); w = csv.writer(buf)
+        w.writerow(['date', 'order_id', 'reseller', 'product', 'quantity', 'unit_price', 'amount', 'status', 'customer_ref'])
+        def safe(v):   # stop spreadsheet formula injection
+            v = '' if v is None else str(v)
+            return "'" + v if v[:1] in ('=', '+', '-', '@') else v
+        for r in rows:
+            w.writerow([safe(r[k]) for k in r.keys()])
+        return Response(buf.getvalue(), mimetype='text/csv', headers={'Content-Disposition': 'attachment; filename=reseller_orders.csv'})
+
     @admin_api.route('/reseller-admin/presence-heartbeat', methods=['POST'])
     def presence_heartbeat():
         oc = reseller_api.connect()
