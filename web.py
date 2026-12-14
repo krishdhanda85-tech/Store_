@@ -30,6 +30,8 @@ app = Flask(__name__)
 from reseller_api import api as reseller_api_blueprint
 from reseller_admin import register as register_reseller_admin
 app.register_blueprint(reseller_api_blueprint)
+from panel import panel as reseller_panel_blueprint
+app.register_blueprint(reseller_panel_blueprint)
 register_reseller_admin(app, db)
 from suppliers_admin import register as register_suppliers_admin
 register_suppliers_admin(app, db)
@@ -1345,7 +1347,7 @@ def _blocked(ip):
     return len(_attempts[ip]) >= 5
 
 
-PUBLIC_ENDPOINTS = ("login", "login_verify", "static", "register_seller", "storefront", "storefront_json", "netflix_portal", "netflix_portal_auth", "netflix_portal_otp", "cdk_portal.home", "cdk_portal.redeem", "cdk_portal.otp")
+PUBLIC_ENDPOINTS = ("login", "login_verify", "static", "register_seller", "storefront", "storefront_json", "netflix_portal", "netflix_portal_auth", "netflix_portal_otp", "cdk_portal.home", "cdk_portal.redeem", "cdk_portal.otp", "reseller_panel.reseller_panel")
 
 
 # Separate customer site for Netflix keys.  Point a second domain (CDK_URL) at this same Railway service:
