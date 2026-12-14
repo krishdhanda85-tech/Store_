@@ -1986,6 +1986,8 @@ async def show_menu(update, context, key):
     elif key == "api":
         try:
             text, markup = api_view(uid, language)
+            await send_api_screen(update.effective_chat, text, markup)
+            return
         except Exception as e:   # never stay silent: log it and tell the owner the real reason
             log.exception("Reseller API menu failed for user %s", uid)
             text = tt(language, "api_error")
@@ -2643,6 +2645,28 @@ def _api_key_info(uid: int):
     return esc(k or "YOUR_API_KEY"), note
 
 
+async def send_api_screen(chat, text: str, markup=None, old_message=None):
+    """Send a branded API banner followed by the working API details and buttons."""
+    if old_message is not None:
+        try:
+            await old_message.delete()
+        except Exception:
+            pass
+    banner = os.path.join(os.path.dirname(os.path.abspath(__file__)), "api_banner.png")
+    try:
+        if os.path.isfile(banner):
+            with open(banner, "rb") as photo:
+                await chat.send_photo(
+                    photo=photo,
+                    caption="🔷 <b>DigiTaStore · Reseller API</b>\nConnect your own website, app or Telegram bot.",
+                    parse_mode=HTML,
+                )
+    except Exception:
+        log.exception("Could not send reseller API banner")
+    await chat.send_message(text, reply_markup=markup, parse_mode=HTML,
+                            disable_web_page_preview=True)
+
+
 def api_view(uid: int, language: str):
     reseller_api.init_schema()   # safe to repeat
     r = reseller_api.get_reseller_by_user(uid)
@@ -2671,7 +2695,7 @@ async def cb_api(update, context, arg):
         reseller_api.init_schema()
         if arg == "home":
             text, markup = api_view(uid, language)
-            await edit(q, text, markup)
+            await send_api_screen(chat, text, markup, old_message=q.message)
         elif arg in ("docs1", "docs2", "docs3"):
             n = int(arg[-1])
             nav = []
