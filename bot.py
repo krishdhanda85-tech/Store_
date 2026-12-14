@@ -25,6 +25,7 @@ import binance_withdraw
 import crypto_nets
 import fampay_verify
 import growth_bot
+import market_bot
 import netflix_otp
 import orders_plus
 import provider
@@ -450,7 +451,7 @@ def strip_icons(markup):
 EMOJI_MENU = {
     "shop": "🛍 Products", "funds": "👛 Wallet", "orders": "🧾 Orders", "promo": "🎁 Gift code",
     "profile": "👤 Profile", "api": "🔑 API Key", "support": "🎧 Support", "settings": "🌐 Language",
-    "warranty": "🛡 Warranty",
+    "warranty": "🛡 Warranty", "supplier": "🏭 Supplier",
 }
 MENU = dict(EMOJI_MENU)     # bottom keyboard menu keeps its emoji; only the inline buttons are text-only
 # labels of the old bottom menu still open the right screen for customers who did not send /start yet
@@ -478,7 +479,7 @@ def _kb(text, style="primary", icon=None):
 # Railway variable per bottom-menu button, e.g. EMOJI_BTN_PRODUCTS_ID=5368324170671202286
 MENU_ENV_KEYS = {"shop": "PRODUCTS", "funds": "WALLET", "orders": "ORDERS", "promo": "GIFT",
                  "profile": "PROFILE", "api": "API", "support": "SUPPORT", "settings": "LANG",
-                 "warranty": "WARRANTY"}
+                 "warranty": "WARRANTY", "supplier": "SUPPLIER"}
 
 
 def _menu_btn(key, icons=True):
@@ -513,6 +514,8 @@ def main_keyboard(icons=True):
     if netflix_otp.enabled():
         last.append(_kb(netflix_otp.BTN_LABEL))
     rows.append(last)
+    if market_bot.enabled():
+        rows.append([k("supplier")])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True,
                                input_field_placeholder="Choose a menu button…")
 
@@ -1972,6 +1975,8 @@ async def show_menu(update, context, key):
         text, markup = settings_view(uid, language)
     elif key == "warranty":
         text, markup = warranty_view(uid, language)
+    elif key == "supplier":
+        text, markup = market_bot.home_view(user)
     elif key == "promo":
         context.user_data["await"] = {"type": "promo"}
         await update.effective_message.reply_text(
@@ -2876,7 +2881,7 @@ CALLBACKS = {
     "cx": cb_cancel_flow, "mok": cb_manual_ok, "search": cb_search, "fm": cb_fund_method,
     "fc": cb_dep_check, "ftx": cb_dep_txhash, "fx": cb_dep_cancel, "sup": cb_support,
     "fu": cb_upi_paid, "api": cb_api, "noop": cb_noop, "home": cb_home, "omy": cb_omy, "ord": cb_ord, "otxt": cb_otxt, "adm": cb_admin,
-    "pc": cb_checkout_networks, "pm": cb_checkout_method, "g": growth_bot.cb_growth,
+    "pc": cb_checkout_networks, "pm": cb_checkout_method, "g": growth_bot.cb_growth, "mk": market_bot.cb,
 }
 
 
@@ -3010,6 +3015,9 @@ async def text_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = (msg.text or "").strip()
     kind = st["type"]
 
+    if kind.startswith("mk_"):
+        await market_bot.text(update, context, st)
+        return
     if kind in ("admedit", "admicon", "admcat"):
         await admin_text(update, context, st)
         return
@@ -3931,7 +3939,7 @@ async def _bind(update, context):
 
 # Customers who still have the old bottom keyboard get the new one automatically the first time they
 # use the bot after an update. Change MENU_VERSION (Railway variable) to push the keyboard to everyone again.
-MENU_VERSION = os.getenv("MENU_VERSION", "3").strip() or "3"
+MENU_VERSION = os.getenv("MENU_VERSION", "4").strip() or "4"
 MENU_REFRESH = os.getenv("MENU_REFRESH", "1").strip() != "0"
 
 

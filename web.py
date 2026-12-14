@@ -377,6 +377,7 @@ body.bare .card{border-color:#263b40}
 {{ nl('orders','Orders','list') }}
 {{ nl('manual','Pending orders','clock',pending_count) }}
 {{ nl('products','Products','box') }}
+{% if is_main %}{{ nl('market_admin.home','Supplier offers','users',market_pending) }}{% endif %}
 {{ nl('catalog_admin.home','Supplier catalog','link') }}
 {{ nl('compare_admin.pick','Compare prices','sliders',0,'compare_admin.view') }}
 {{ nl('alerts_admin.home','Stock alerts','clock') }}
@@ -1303,11 +1304,24 @@ def _ctx(kw):
         kw.setdefault("upi_pending", db.upi_review_count())
         kw.setdefault("shop_closed", not db.get_setting("shop_open", 1))
         kw.setdefault("is_main", t.is_main)
+        kw.setdefault("market_pending", _market_pending() if t.is_main else 0)
         kw.setdefault("tstatus", t.status)
         kw.setdefault("bot_ready", t.can_run_bot or t.is_main)
         if t.is_main:
             kw.setdefault("pending_sellers", sum(1 for r in tenancy.all_rows() if r["status"] == "pending"))
     return kw
+
+
+def _market_pending():
+    try:
+        import market
+        market.ensure(db)
+        c = db.conn()
+        n = c.execute("SELECT COUNT(*) FROM mk_offers WHERE status='pending'").fetchone()[0]
+        c.close()
+        return int(n or 0)
+    except Exception:
+        return 0
 
 
 def render_str(source, **kw):
@@ -1612,6 +1626,8 @@ def netflix_portal_otp():
 sellers_web.register(app, render, render_str)
 import storefront
 storefront.register(app)
+import market
+market.register(app)
 
 
 # ------------------------------------------------------------------ pages
