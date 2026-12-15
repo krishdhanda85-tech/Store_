@@ -214,10 +214,12 @@ TEXT = {
         "api_docs_2": "📖 <b>API Docs · 2/3 · Actions</b>\n\nOne URL, choose with <code>action</code>:\n\n<code>action=products</code> products, price, stock\n<code>action=balance</code> wallet balance\n<code>action=buy</code> place an order\n<code>action=order</code> one order (<code>order_id</code>)\n<code>action=orders</code> last 100 orders\n\n<b>Buy example</b>\n<code>POST {url}/api/v1/index.php</code> with <code>Authorization: Bearer {key}</code> header and action/product_id/quantity/idempotency_key in the request body\n\nMax 20 per order. Always send a unique <code>idempotency_key</code>: if you retry after a timeout you get the same order back and are not charged twice.\n\nREST also works: <code>GET /api/v1/products</code>, <code>GET /api/v1/balance</code>, <code>POST /api/v1/orders</code>.",
         "api_docs_3": "📖 <b>API Docs · 3/3 · Replies and errors</b>\n\nEvery reply is JSON.\nSuccess: <code>{{\"ok\": true, ...}}</code>\nError: <code>{{\"ok\": false, \"error\": \"code\"}}</code>\n\nBuy reply has <code>order.items</code> = your delivered accounts and <code>balance</code> = wallet left.\n\n<b>Errors</b>\n401 <code>missing_api_key</code> / <code>invalid_api_key</code>\n402 <code>insufficient_balance</code> (top up)\n409 <code>insufficient_stock</code>\n404 <code>product_not_found</code> / <code>not_found</code>\n400 bad quantity or unknown action\n403 <code>reseller_disabled</code> (contact Support)\n\nPress <b>📄 Download docs</b> for the full guide with curl, Python and PHP examples.",
         "btn_api_new": "🔑 Create API key",
-        "btn_api_regen": "🔄 New API key",
+        "btn_api_regen": "🔄 Revoke & Regenerate",
+        "btn_api_opendocs": "📖 Open Docs",
+        "btn_api_quick": "⚡ Quick start",
         "btn_api_regen_ok": "Yes, replace my key",
         "api_intro": "🔑 <b>Reseller API</b>\n\nSell our products from your own website or bot. Orders are paid from your wallet balance at the normal shop price (your discount, if any, is set by the admin).\n\nTap below to create your API key.",
-        "api_home": "🔑 <b>Reseller API</b>\n\n💰 Wallet: <b>${bal}</b> (top up with Add Funds)\n🏷 Discount: <b>{disc}%</b>\n🌐 API URL (paste this in your panel): <code>{url}/api/v1/index.php</code>\n🔑 API key: <code>{key}</code>\n📖 Docs: <code>{url}/api/docs</code>\n\nKey goes only in header <code>Authorization: Bearer {key}</code> or <code>X-API-Key: {key}</code>. Never put it in a URL or request body.\n\nREST also works:\n<code>GET /api/v1/products</code> — products, price, stock\n<code>GET /api/v1/balance</code> — wallet balance\n<code>POST /api/v1/orders</code> — body: product_id, quantity (max 20)\n<code>GET /api/v1/orders</code> — your orders\n\nSend a unique <code>Idempotency-Key</code> header with every order. Only auto-delivery products are available. Not enough balance gives error 402.{keynote}",
+        "api_home": "🔑 <b>Reseller API</b>\nSell our products from your own bot or website.\n\n<blockquote>💰 Balance: <b>${bal}</b>\n🏷 Discount: <b>{disc}%</b></blockquote>\n\n🔐 <b>Your API key</b>\n<code>{key}</code>\n<i>Keep it on your server. Never put it in a URL or request body.</i>{keynote}\n\n🌐 <b>Base URL</b>\n<code>{url}</code>\n\n🔌 <b>API URL for panels</b>\n<code>{url}/api/v1/index.php</code>\n\n📖 <b>Full documentation</b>\n{docs}\n\n📌 <b>Endpoints</b>\n<blockquote expandable>GET /api/v1/products — List products\nGET /api/v1/balance — Wallet balance\nPOST /api/v1/orders — Place an order\nGET /api/v1/orders — Order history\nGET /api/v1/orders/{{id}} — One order</blockquote>\n\n🪪 <b>Auth header</b>\n<code>Authorization: Bearer YOUR_KEY</code>\n\n⚡ <b>Rate limit:</b> 90 requests / minute\n\nSend a unique <code>Idempotency-Key</code> header with every order. Only auto-delivery products are available.",
         "api_key_new": "✅ <b>Your API key</b>\n\n<code>{key}</code>\n\n⚠️ Never share it. You can see it again anytime in 🔑 Reseller API.",
         "api_regen_ask": "Replace your API key? The old key stops working immediately.",
         "api_disabled": "⛔ Your API access is disabled. Please open Support.",
@@ -2677,11 +2679,18 @@ def api_view(uid: int, language: str):
     if not r["active"]:
         return tt(language, "api_disabled"), Markup([main_menu_row(language)])
     key_html, keynote = _api_key_info(uid)
+    base = API_BASE_URL or ""
+    docs_html = (f'<a href="{esc(base)}/api/docs">{esc(base)}/api/docs</a>' if base
+                 else "(ask the admin for the site link)")
     text = tt(language, "api_home", bal=money(reseller_api.wallet_balance(uid)), disc=f"{float(r['price_discount'] or 0):g}",
-              url=esc(API_BASE_URL or "(ask the admin for the site link)"), key=key_html, keynote=keynote)
-    return text, Markup([[Btn(tt(language, "btn_api_docs"), callback_data="api:docs1", style="primary")],
-                         [Btn(MENU["funds"], callback_data="menu:funds", style="success"),
-                          Btn(tt(language, "btn_api_regen"), callback_data="api:regen")],
+              url=esc(base or "(ask the admin for the site link)"), key=key_html, keynote=keynote, docs=docs_html)
+    docs_row = []
+    if base:
+        docs_row.append(Btn(tt(language, "btn_api_opendocs"), url=base + "/api/docs"))
+    docs_row.append(Btn(tt(language, "btn_api_quick"), callback_data="api:docs1"))
+    return text, Markup([[Btn(tt(language, "btn_api_regen"), callback_data="api:regen", style="danger")],
+                         docs_row,
+                         [Btn(MENU["funds"], callback_data="menu:funds", style="success")],
                          main_menu_row(language)])
 
 
