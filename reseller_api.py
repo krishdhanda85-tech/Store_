@@ -285,7 +285,7 @@ def _decode_orders_cursor(value):
         return None
 
 
-PUBLIC_PATHS = {"/api/v1/health", "/api/docs", "/api", "/api/"}
+PUBLIC_PATHS = {"/api/v1/health", "/api/docs", "/api/logo", "/api", "/api/"}
 
 
 @api.before_app_request
@@ -746,36 +746,85 @@ def single_endpoint():
     return _error("unknown_action", 400)
 
 
+@api.get("/api/logo")
+def docs_logo():
+    """Store logo for the docs page: put logo.png (or .jpg/.webp/.svg) next to this file."""
+    import mimetypes
+    from flask import send_file
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    for name in ("logo.png", "logo.jpg", "logo.jpeg", "logo.webp", "logo.svg"):
+        f = os.path.join(base_dir, name)
+        if os.path.isfile(f):
+            return send_file(f, mimetype=mimetypes.guess_type(f)[0] or "image/png", max_age=3600)
+    return ("", 404)
+
+
 @api.get("/api/docs")
 @api.get("/api")
 def docs():
     base = request.url_root.rstrip("/")
     html = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#101827"><title>Reseller API · Developer Portal</title>
+<meta name="theme-color" content="#101827"><title>Digital Store · API Docs</title>
 <style>
-:root{color-scheme:dark;--bg:#0b1020;--panel:#121a2d;--panel2:#172238;--line:#27344e;--ink:#edf3ff;--muted:#a4b2cb;--accent:#70e1c2;--blue:#8ab4ff;--danger:#ff9a9a}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 15% 0%,#183d4c 0,transparent 35%),var(--bg);color:var(--ink);font:15px/1.65 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-a{color:var(--accent)}.wrap{max-width:1080px;margin:auto;padding:28px 18px 70px}.nav{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:36px}.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:17px}.logo{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#70e1c2,#6da7ff);color:#071521;font-weight:900}.pill{border:1px solid #31574f;background:#15372f;color:var(--accent);padding:5px 10px;border-radius:999px;font-size:12px;font-weight:800}.hero{padding:30px;border:1px solid var(--line);border-radius:24px;background:linear-gradient(135deg,#15283a,#121a2d 60%);box-shadow:0 18px 60px #0002}.eyebrow{color:var(--accent);font-size:12px;font-weight:900;letter-spacing:.14em;text-transform:uppercase}.hero h1{font-size:clamp(30px,5vw,48px);line-height:1.1;letter-spacing:-.04em;margin:10px 0}.hero p{max-width:690px;color:var(--muted);margin:0 0 22px}.url{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#090f1b;flex-wrap:wrap}.url code{flex:1;min-width:220px;overflow-wrap:anywhere;color:#c9f7eb}.btn{border:0;border-radius:10px;padding:10px 14px;background:var(--accent);color:#071521;font-weight:900;cursor:pointer}.btn.secondary{background:#273650;color:var(--ink);border:1px solid #3a4a65}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:18px}.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:22px;min-width:0}.card h2{font-size:19px;margin:0 0 8px;letter-spacing:-.02em}.muted{color:var(--muted)}.method{display:inline-block;font-size:11px;font-weight:900;letter-spacing:.04em;padding:3px 7px;border-radius:6px;background:#183f38;color:var(--accent);margin-right:8px}.endpoint{padding:12px 0;border-bottom:1px solid var(--line)}.endpoint:last-child{border-bottom:0}.endpoint code{overflow-wrap:anywhere}.field{display:grid;gap:7px;margin:12px 0}.field label{font-size:13px;color:var(--muted);font-weight:700}.field input,.field select{width:100%;padding:12px;border-radius:10px;border:1px solid #34425b;background:#0a1120;color:var(--ink);font:inherit}.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}.result{white-space:pre-wrap;overflow-wrap:anywhere;background:#080d18;border:1px solid var(--line);border-radius:12px;padding:13px;min-height:60px;margin-top:12px;font:13px/1.6 ui-monospace,SFMono-Regular,monospace;color:#c9f7eb}.warning{border-left:3px solid #e5bd6c;background:#282416;padding:12px 14px;border-radius:8px;color:#e9d9a7;font-size:13px;margin-top:14px}table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#080d18;padding:14px;border-radius:12px;border:1px solid var(--line);font-size:12px}footer{margin-top:28px;color:var(--muted);font-size:12px;text-align:center}@media(max-width:720px){.grid{grid-template-columns:1fr}.hero{padding:22px}.wrap{padding:18px 12px 45px}.nav{margin-bottom:20px}.url{align-items:stretch}.url .btn{width:100%}}
-</style></head><body><div class="wrap">
-<header class="nav"><div class="brand"><span class="logo">API</span><span>Reseller Developer Portal</span></div><span class="pill">v1 · JSON</span></header>
-<section class="hero"><div class="eyebrow">Connect your store</div><h1>One API. Your reseller workflow.</h1><p>Check live products and stock, view your wallet balance, place orders, and retrieve delivery details from your own bot or website.</p>
+:root{color-scheme:dark;--bg:#05060d;--panel:#0d1020;--panel2:#12162b;--line:#232a47;--ink:#f1f4ff;--muted:#9aa5c4;--c1:#22d3ee;--c2:#a855f7;--grad:linear-gradient(90deg,#22d3ee,#a855f7)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(ellipse 60% 40% at 0% 0%,#22d3ee22,transparent),radial-gradient(ellipse 60% 40% at 100% 0%,#a855f722,transparent),var(--bg);color:var(--ink);font:15px/1.65 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+a{color:var(--c1)}code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.nav{position:sticky;top:0;z-index:20;background:#05060dd9;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.nav .in{max-width:1080px;margin:auto;padding:10px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:11px;font-weight:800;font-size:17px;line-height:1.15;color:var(--ink);text-decoration:none}.brand small{display:block;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.logo{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:var(--grad);color:#05060d;font-weight:900;flex:none}
+.logo:has(img){background:none;overflow:hidden;box-shadow:0 0 0 1px #ffffff22,0 0 22px #a855f755}.logo img{width:100%;height:100%;object-fit:cover;display:block}
+.links{display:flex;gap:4px;margin-left:auto;overflow-x:auto}.links a{color:var(--muted);text-decoration:none;font-weight:700;font-size:13px;padding:7px 12px;border-radius:999px;white-space:nowrap}.links a:hover{color:var(--ink);background:#ffffff12}
+.pill{border:1px solid #3b2d63;background:#1b1433;color:#d8b4fe;padding:5px 10px;border-radius:999px;font-size:12px;font-weight:800;white-space:nowrap}
+.wrap{max-width:1080px;margin:auto;padding:26px 18px 70px}
+.hero{position:relative;overflow:hidden;padding:34px;border:1px solid var(--line);border-radius:26px;background:linear-gradient(135deg,#0f1c33,#0d1020 55%,#1a1030)}
+.hero:before{content:"";position:absolute;inset:-40% -10% auto auto;width:420px;height:420px;background:radial-gradient(circle,#a855f733,transparent 65%);pointer-events:none}
+.eyebrow{color:var(--c1);font-size:12px;font-weight:900;letter-spacing:.16em;text-transform:uppercase}
+.hero h1{font-size:clamp(32px,6vw,54px);line-height:1.08;letter-spacing:-.04em;margin:10px 0 12px}.g{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p{max-width:640px;color:var(--muted);margin:0 0 18px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 20px}.chips span{border:1px solid var(--line);background:#ffffff08;padding:6px 12px;border-radius:999px;font-size:12.5px;font-weight:700}
+.url{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid #2c3558;border-radius:14px;background:#070914;flex-wrap:wrap;position:relative}.url code{flex:1;min-width:220px;overflow-wrap:anywhere;color:#a5f3fc}
+.btn{border:0;border-radius:10px;padding:10px 16px;background:var(--grad);color:#05060d;font-weight:900;cursor:pointer;font-size:14px}.btn:hover{filter:brightness(1.1)}
+.btn.secondary{background:#1a2040;color:var(--ink);border:1px solid #333c66}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:22px;min-width:0;transition:border-color .2s}.card:hover{border-color:#3b4575}
+.card h2{font-size:19px;margin:0 0 10px;letter-spacing:-.02em;scroll-margin-top:90px}
+.card h2:before{content:"";display:inline-block;width:4px;height:16px;border-radius:2px;background:var(--grad);margin-right:9px;vertical-align:-2px}
+.muted{color:var(--muted)}
+.method{display:inline-block;font-size:11px;font-weight:900;letter-spacing:.04em;padding:3px 8px;border-radius:6px;background:#0e3a46;color:#67e8f9;margin-right:8px}.method.post{background:#35194f;color:#d8b4fe}
+.endpoint{padding:12px 0;border-bottom:1px solid var(--line)}.endpoint:last-child{border-bottom:0}.endpoint code{overflow-wrap:anywhere}
+.field{display:grid;gap:7px;margin:12px 0}.field label{font-size:13px;color:var(--muted);font-weight:700}
+.field input,.field select{width:100%;padding:12px;border-radius:10px;border:1px solid #333c66;background:#070914;color:var(--ink);font:inherit}.field input:focus,.field select:focus{outline:2px solid #22d3ee66;border-color:var(--c1)}
+.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}
+.result{white-space:pre-wrap;overflow-wrap:anywhere;background:#070914;border:1px solid var(--line);border-radius:12px;padding:13px;min-height:60px;margin-top:12px;font:13px/1.6 ui-monospace,SFMono-Regular,monospace;color:#a5f3fc}
+.warning{border-left:3px solid #fbbf24;background:#231d0c;padding:12px 14px;border-radius:8px;color:#fde68a;font-size:13px;margin-top:14px}
+.tw{overflow-x:auto;margin:6px -4px}table{border-collapse:collapse;width:100%;font-size:13px;min-width:480px}td,th{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+.cw{position:relative}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#070914;padding:14px;border-radius:12px;border:1px solid var(--line);font-size:12px;margin:8px 0}
+.cp{position:absolute;top:14px;right:8px;border:1px solid #333c66;background:#1a2040;color:var(--ink);border-radius:8px;padding:3px 9px;font-size:11px;font-weight:800;cursor:pointer;opacity:.85}
+ol,ul{padding-left:20px}li{margin:4px 0}
+footer{margin-top:32px;color:var(--muted);font-size:12.5px;text-align:center;line-height:1.8}
+@media(max-width:720px){.grid{grid-template-columns:1fr}.hero{padding:22px;border-radius:20px}.wrap{padding:16px 12px 45px}.url{align-items:stretch}.url .btn{width:100%}.links{order:3;width:100%;margin-left:-6px}.pill{margin-left:auto}.card{padding:18px}}
+</style></head><body><header class="nav"><div class="in"><a class="brand" href="/api/docs"><span class="logo"><img src="/api/logo" alt="Digital Store" onerror="this.replaceWith('DS')"></span><span>Digital Store<small>API Docs</small></span></a><span class="pill">v1 · JSON</span><nav class="links"><a href="#test">Test</a><a href="#endpoints">Endpoints</a><a href="#errors">Errors</a><a href="#examples">Examples</a></nav></div></header><div class="wrap">
+<section class="hero"><div class="eyebrow">Reseller API</div><h1>Get Digital.<br><span class="g">Get Better.</span></h1><p>Check live products and stock, view your wallet balance, place orders, and retrieve delivery details from your own bot or website.</p>
+<div class="chips"><span>⚡ Instant delivery</span><span>🔒 100% secure</span><span>🏷️ Best prices</span><span>🎧 24/7 support</span></div>
 <div class="url"><code id="baseUrl">BASE_URL/api/v1/index.php</code><button class="btn" onclick="copyBase()">Copy endpoint</button></div>
 <div class="warning">Keep your API key private. Use only the <b>Authorization: Bearer</b> or <b>X-API-Key</b> header. URL and body keys are rejected.</div></section>
 <div class="grid">
-<section class="card"><h2>Quick connection test</h2><p class="muted">Paste your API key here. The test sends it in a header, not in the URL.</p>
+<section class="card"><h2 id="test">Quick connection test</h2><p class="muted">Paste your API key here. The test sends it in a header, not in the URL.</p>
 <div class="field"><label for="apiKey">API key</label><input id="apiKey" type="password" autocomplete="off" placeholder="rs_live_…"></div>
 <div class="field"><label for="action">Test action</label><select id="action"><option value="balance">Wallet balance</option><option value="products">Products & stock</option><option value="orders">Recent orders</option></select></div>
 <div class="actions"><button class="btn" onclick="testApi()">Test API</button><button class="btn secondary" onclick="document.getElementById('apiKey').value='';document.getElementById('result').textContent='Result will appear here.'">Clear key</button></div><div id="result" class="result">Result will appear here.</div></section>
 <section class="card"><h2>Authentication</h2><p class="muted">Use one of these methods. Send the key only in an Authorization or X-API-Key header; URL/body key authentication is disabled.</p>
 <div class="endpoint"><span class="method">HEADER</span><code>Authorization: Bearer YOUR_KEY</code></div><div class="endpoint"><span class="method">HEADER</span><code>X-API-Key: YOUR_KEY</code></div>
 <p class="muted">If you see <code>missing_api_key</code>, include the key in an Authorization or X-API-Key header. Query-string keys are not accepted.</p></section>
-<section class="card"><h2>Endpoints</h2>
+<section class="card"><h2 id="endpoints">Endpoints</h2>
 <div class="endpoint"><span class="method">GET</span><code>/api/v1/health</code><div class="muted">Public service check; no key needed.</div></div>
 <div class="endpoint"><span class="method">GET</span><code>/api/v1/products</code><div class="muted">Product list, reseller prices, and available stock.</div></div>
 <div class="endpoint"><span class="method">GET</span><code>/api/v1/balance</code><div class="muted">Your current wallet balance.</div></div>
 <div class="endpoint"><span class="method">POST</span><code>/api/v1/orders</code><div class="muted">Create an order; send product_id and quantity as JSON.</div></div>
-<div class="endpoint"><span class="method">GET</span><code>/api/v1/orders</code><div class="muted">Your latest orders.</div></div>
+<div class="endpoint"><span class="method">GET</span><code>/api/v1/orders?limit=50</code><div class="muted">Paginated order history (default 50, max 100). While <code>has_more</code> is true, pass the returned <code>next_cursor</code> as <code>cursor</code> to get the next page.</div></div>
 <div class="endpoint"><span class="method">GET</span><code>/api/v1/orders/ORDER_ID</code><div class="muted">Check a single order and its delivery items.</div></div></section>
 <section class="card"><h2>Easy mode for reseller panels</h2><p class="muted">For panels that expect a single endpoint plus a separate key field:</p><pre id="panelUrl">BASE_URL/api/v1/index.php</pre><button class="btn secondary" onclick="copyPanel()">Copy panel URL</button><div class="warning">In your panel, put this endpoint in the URL field and your <code>rs_live_…</code> key in the separate API Key field. Your panel must support a custom Authorization or X-API-Key header.</div></section>
 <section class="card" style="grid-column:1/-1"><h2>Getting started</h2>
@@ -790,7 +839,7 @@ a{color:var(--accent)}.wrap{max-width:1080px;margin:auto;padding:28px 18px 70px}
 <tr><td><code>balance</code></td><td>profile, me</td><td>none</td><td>Wallet balance</td></tr>
 <tr><td><code>buy</code></td><td>create_order, purchase, add</td><td>product_id, quantity, optional customer_ref, idempotency_key</td><td>Place an order</td></tr>
 <tr><td><code>order</code></td><td>status, get_order, check</td><td>order_id</td><td>One order and its items</td></tr>
-<tr><td><code>orders</code></td><td>history</td><td>none</td><td>Your last 100 orders</td></tr>
+<tr><td><code>orders</code></td><td>history</td><td>optional <code>limit</code> (1–100), <code>cursor</code></td><td>Paginated order history</td></tr>
 <tr><td><code>health</code></td><td></td><td>none</td><td>Server check (no key needed)</td></tr></table></section>
 <section class="card"><h2>Products response</h2><pre>{
   "ok": true,
@@ -799,7 +848,7 @@ a{color:var(--accent)}.wrap{max-width:1080px;margin:auto;padding:28px 18px 70px}
     {"id": 1, "name": "Netflix", "description": "...", "category": "...",
      "kind": "auto", "price": 2.0, "stock": 3, "available": true}
   ]
-}</pre><p class="muted"><code>price</code> is your price (your discount already applied). Instant-delivery (<code>auto</code>) products can be bought through the API.</p></section>
+}</pre><p class="muted"><code>price</code> is your price (your discount already applied). <code>original_price</code> is the normal shop price and <code>discount_percent</code> is your saving. When the shop gave you quantity discounts, <code>price_tiers</code> lists bulk prices (<code>min_qty</code> → <code>price</code>); the final unit price follows the quantity you order. Only instant-delivery (<code>auto</code>) products can be bought through the API.</p></section>
 <section class="card"><h2>Create order</h2><pre>POST BASE_URL/api/v1/orders
 Authorization: Bearer YOUR_KEY
 Idempotency-Key: order-1001
@@ -816,20 +865,23 @@ Content-Type: application/json
 }</pre></section>
 <section class="card"><h2>Idempotency (important)</h2><p class="muted">Send a unique <code>Idempotency-Key</code> header (or <code>idempotency_key</code> field) with every order. If your request times out and you retry with the same key, you get the original order back with <code>"replayed": true</code> and you are <b>not charged twice</b>.</p>
 <h2 style="margin-top:18px">Order status</h2><p class="muted"><code>GET /api/v1/orders/ORDER_ID</code> returns the order and its delivered <code>items</code>.</p></section>
-<section class="card"><h2>Errors</h2><p class="muted">Always <code>{"ok": false, "error": "code"}</code>.</p>
+<section class="card"><h2 id="errors">Errors</h2><p class="muted">Always <code>{"ok": false, "error": "code"}</code>.</p>
 <table><tr><th>HTTP</th><th>error</th><th>Meaning</th></tr>
 <tr><td>400</td><td>product_id_and_quantity_must_be_integers</td><td>Bad input</td></tr>
 <tr><td>400</td><td>quantity_must_be_between_1_and_20</td><td>Quantity out of range</td></tr>
 <tr><td>400</td><td>unknown_action</td><td>Wrong action</td></tr>
-<tr><td>401</td><td>missing_api_key / invalid_api_key</td><td>No key or wrong key</td></tr>
+<tr><td>400</td><td>invalid_cursor / invalid_limit</td><td>Bad order-history pagination values</td></tr>
+<tr><td>401</td><td>missing_api_key / invalid_api_key</td><td>No key in a header, or wrong/inactive key</td></tr>
 <tr><td>402</td><td>insufficient_balance</td><td>Wallet too low (reply has required and balance)</td></tr>
 <tr><td>403</td><td>reseller_disabled</td><td>Access disabled, contact support</td></tr>
 <tr><td>404</td><td>product_not_found / order_not_found / not_found</td><td>Not found or wrong URL</td></tr>
+<tr><td>429</td><td>rate_limit_exceeded</td><td>Per-IP or per-reseller limit reached; wait a moment and retry</td></tr>
 <tr><td>405</td><td>method_not_allowed</td><td>Wrong HTTP method</td></tr>
+<tr><td>409</td><td>idempotency_key_reused</td><td>Same idempotency key used with different order details</td></tr>
 <tr><td>409</td><td>insufficient_stock</td><td>Not enough stock</td></tr>
 <tr><td>409</td><td>manual_products_not_supported_by_api</td><td>Product is not instant-delivery</td></tr>
 <tr><td>500</td><td>server_error</td><td>Retry; contact support if it continues</td></tr></table></section>
-<section class="card"><h2>Code examples</h2><p class="muted">curl</p><pre>curl "BASE_URL/api/v1/index.php?action=products" \
+<section class="card"><h2 id="examples">Code examples</h2><p class="muted">curl</p><pre>curl "BASE_URL/api/v1/index.php?action=products" \
   -H "Authorization: Bearer YOUR_KEY"
 
 curl -X POST "BASE_URL/api/v1/orders" \
@@ -857,8 +909,8 @@ $res = json_decode(curl_exec($ch), true);</pre></section>
 <li>Poll <code>GET /api/v1/orders/ORDER_ID</code>. When status is <code>otp_ready</code>, send the <code>otp</code> field to the matching customer.</li>
 <li>When status is <code>completed</code>, send <code>profile</code> and <code>pin</code> to that same customer.</li></ol>
 <p class="muted">Statuses: processing, otp_requested, otp_ready, completed. Keep OTP/PIN private and never log them.</p></section>
-<section class="card"><h2>Tips</h2><ul class="muted"><li>Check <code>balance</code> before big orders.</li><li>Cache <code>products</code> only briefly; stock changes with every sale.</li><li>Always send an idempotency key on <code>buy</code>.</li><li>Use <code>https://</code> and the full path <code>/api/v1/index.php</code> in reseller panels (not only the domain).</li></ul></section>
-</div><footer>Reseller API · Keep keys private · Use an idempotency key when creating orders to avoid duplicate charges.</footer></div>
+<section class="card"><h2>Tips</h2><ul class="muted"><li>Check <code>balance</code> before big orders.</li><li>Cache <code>products</code> only briefly; stock changes with every sale.</li><li>Always send an idempotency key on <code>buy</code>. When retrying, reuse the same key with exactly the same product, quantity and customer reference.</li><li>Order history returns 50 records by default; use <code>limit=1..100</code> and <code>next_cursor</code> to page.</li><li>Use <code>https://</code> and the full path <code>/api/v1/index.php</code> in reseller panels (not only the domain).</li></ul></section>
+</div><footer>© Digital Store · Get Digital. Get Better!<br>Keep keys private · Use an idempotency key when creating orders to avoid duplicate charges.</footer></div>
 <script>
 const base = location.origin;
 document.getElementById('baseUrl').textContent = base + '/api/v1/index.php';
@@ -867,6 +919,10 @@ function copyText(t){if(navigator.clipboard&&navigator.clipboard.writeText){navi
 function copyBase(){copyText(base+'/api/v1/index.php')} function copyPanel(){copyText(base+'/api/v1/index.php')}
 async function testApi(){const key=document.getElementById('apiKey').value.trim();const action=document.getElementById('action').value;const out=document.getElementById('result');if(!key){out.textContent='Enter your API key first.';return}out.textContent='Connecting…';try{const r=await fetch(base+'/api/v1/index.php?action='+encodeURIComponent(action),{headers:{'Authorization':'Bearer '+key,'Accept':'application/json'}});const body=await r.text();let pretty=body;try{pretty=JSON.stringify(JSON.parse(body),null,2)}catch(e){}out.textContent='HTTP '+r.status+'
 '+pretty}catch(e){out.textContent='Could not connect. Check the deployed web service and endpoint. '+e.message}}
+
+document.querySelectorAll('.method').forEach(m=>{if(m.textContent.trim()==='POST')m.classList.add('post')});
+document.querySelectorAll('table').forEach(t=>{const w=document.createElement('div');w.className='tw';t.parentNode.insertBefore(w,t);w.appendChild(t)});
+document.querySelectorAll('pre').forEach(pr=>{if(pr.id==='panelUrl')return;const w=document.createElement('div');w.className='cw';pr.parentNode.insertBefore(w,pr);w.appendChild(pr);const b=document.createElement('button');b.className='cp';b.textContent='Copy';b.onclick=()=>{copyText(pr.textContent);b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1400)};w.appendChild(b)});
 </script></body></html>"""
     html = html.replace("BASE_URL", base)
     return html, 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}
