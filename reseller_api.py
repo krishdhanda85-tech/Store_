@@ -765,165 +765,155 @@ def docs():
     base = request.url_root.rstrip("/")
     html = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#101827"><title>Digital Store · API Docs</title>
+<meta name="theme-color" content="#05060d"><title>Digital Store · Reseller API Docs</title>
 <style>
-:root{color-scheme:dark;--bg:#05060d;--panel:#0d1020;--panel2:#12162b;--line:#232a47;--ink:#f1f4ff;--muted:#9aa5c4;--c1:#22d3ee;--c2:#a855f7;--grad:linear-gradient(90deg,#22d3ee,#a855f7)}
+:root{color-scheme:dark;--bg:#05060d;--p:#0c0f1f;--p2:#121631;--line:#222947;--ink:#eef2ff;--mu:#9aa5c4;--c1:#22d3ee;--c2:#a855f7;--g:linear-gradient(135deg,#22d3ee,#a855f7)}
 *{box-sizing:border-box}html{scroll-behavior:smooth}
-body{margin:0;background:radial-gradient(ellipse 60% 40% at 0% 0%,#22d3ee22,transparent),radial-gradient(ellipse 60% 40% at 100% 0%,#a855f722,transparent),var(--bg);color:var(--ink);font:15px/1.65 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-a{color:var(--c1)}code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-.nav{position:sticky;top:0;z-index:20;background:#05060dd9;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
-.nav .in{max-width:1080px;margin:auto;padding:10px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:11px;font-weight:800;font-size:17px;line-height:1.15;color:var(--ink);text-decoration:none}.brand small{display:block;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
-.logo{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:var(--grad);color:#05060d;font-weight:900;flex:none}
-.logo:has(img){background:none;overflow:hidden;box-shadow:0 0 0 1px #ffffff22,0 0 22px #a855f755}.logo img{width:100%;height:100%;object-fit:cover;display:block}
-.links{display:flex;gap:4px;margin-left:auto;overflow-x:auto}.links a{color:var(--muted);text-decoration:none;font-weight:700;font-size:13px;padding:7px 12px;border-radius:999px;white-space:nowrap}.links a:hover{color:var(--ink);background:#ffffff12}
-.pill{border:1px solid #3b2d63;background:#1b1433;color:#d8b4fe;padding:5px 10px;border-radius:999px;font-size:12px;font-weight:800;white-space:nowrap}
-.wrap{max-width:1080px;margin:auto;padding:26px 18px 70px}
-.hero{position:relative;overflow:hidden;padding:34px;border:1px solid var(--line);border-radius:26px;background:linear-gradient(135deg,#0f1c33,#0d1020 55%,#1a1030)}
-.hero:before{content:"";position:absolute;inset:-40% -10% auto auto;width:420px;height:420px;background:radial-gradient(circle,#a855f733,transparent 65%);pointer-events:none}
-.eyebrow{color:var(--c1);font-size:12px;font-weight:900;letter-spacing:.16em;text-transform:uppercase}
-.hero h1{font-size:clamp(32px,6vw,54px);line-height:1.08;letter-spacing:-.04em;margin:10px 0 12px}.g{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
-.hero p{max-width:640px;color:var(--muted);margin:0 0 18px}
-.chips{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 20px}.chips span{border:1px solid var(--line);background:#ffffff08;padding:6px 12px;border-radius:999px;font-size:12.5px;font-weight:700}
-.url{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid #2c3558;border-radius:14px;background:#070914;flex-wrap:wrap;position:relative}.url code{flex:1;min-width:220px;overflow-wrap:anywhere;color:#a5f3fc}
-.btn{border:0;border-radius:10px;padding:10px 16px;background:var(--grad);color:#05060d;font-weight:900;cursor:pointer;font-size:14px}.btn:hover{filter:brightness(1.1)}
-.btn.secondary{background:#1a2040;color:var(--ink);border:1px solid #333c66}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:18px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:22px;min-width:0;transition:border-color .2s}.card:hover{border-color:#3b4575}
-.card h2{font-size:19px;margin:0 0 10px;letter-spacing:-.02em;scroll-margin-top:90px}
-.card h2:before{content:"";display:inline-block;width:4px;height:16px;border-radius:2px;background:var(--grad);margin-right:9px;vertical-align:-2px}
-.muted{color:var(--muted)}
-.method{display:inline-block;font-size:11px;font-weight:900;letter-spacing:.04em;padding:3px 8px;border-radius:6px;background:#0e3a46;color:#67e8f9;margin-right:8px}.method.post{background:#35194f;color:#d8b4fe}
-.endpoint{padding:12px 0;border-bottom:1px solid var(--line)}.endpoint:last-child{border-bottom:0}.endpoint code{overflow-wrap:anywhere}
-.field{display:grid;gap:7px;margin:12px 0}.field label{font-size:13px;color:var(--muted);font-weight:700}
-.field input,.field select{width:100%;padding:12px;border-radius:10px;border:1px solid #333c66;background:#070914;color:var(--ink);font:inherit}.field input:focus,.field select:focus{outline:2px solid #22d3ee66;border-color:var(--c1)}
-.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}
-.result{white-space:pre-wrap;overflow-wrap:anywhere;background:#070914;border:1px solid var(--line);border-radius:12px;padding:13px;min-height:60px;margin-top:12px;font:13px/1.6 ui-monospace,SFMono-Regular,monospace;color:#a5f3fc}
-.warning{border-left:3px solid #fbbf24;background:#231d0c;padding:12px 14px;border-radius:8px;color:#fde68a;font-size:13px;margin-top:14px}
-.tw{overflow-x:auto;margin:6px -4px}table{border-collapse:collapse;width:100%;font-size:13px;min-width:480px}td,th{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
-.cw{position:relative}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#070914;padding:14px;border-radius:12px;border:1px solid var(--line);font-size:12px;margin:8px 0}
-.cp{position:absolute;top:14px;right:8px;border:1px solid #333c66;background:#1a2040;color:var(--ink);border-radius:8px;padding:3px 9px;font-size:11px;font-weight:800;cursor:pointer;opacity:.85}
-ol,ul{padding-left:20px}li{margin:4px 0}
-footer{margin-top:32px;color:var(--muted);font-size:12.5px;text-align:center;line-height:1.8}
-@media(max-width:720px){.grid{grid-template-columns:1fr}.hero{padding:22px;border-radius:20px}.wrap{padding:16px 12px 45px}.url{align-items:stretch}.url .btn{width:100%}.links{order:3;width:100%;margin-left:-6px}.pill{margin-left:auto}.card{padding:18px}}
-</style></head><body><header class="nav"><div class="in"><a class="brand" href="/api/docs"><span class="logo"><img src="/api/logo" alt="Digital Store" onerror="this.replaceWith('DS')"></span><span>Digital Store<small>API Docs</small></span></a><span class="pill">v1 · JSON</span><nav class="links"><a href="#test">Test</a><a href="#endpoints">Endpoints</a><a href="#errors">Errors</a><a href="#examples">Examples</a></nav></div></header><div class="wrap">
-<section class="hero"><div class="eyebrow">Reseller API</div><h1>Get Digital.<br><span class="g">Get Better.</span></h1><p>Check live products and stock, view your wallet balance, place orders, and retrieve delivery details from your own bot or website.</p>
-<div class="chips"><span>⚡ Instant delivery</span><span>🔒 100% secure</span><span>🏷️ Best prices</span><span>🎧 24/7 support</span></div>
-<div class="url"><code id="baseUrl">BASE_URL/api/v1/index.php</code><button class="btn" onclick="copyBase()">Copy endpoint</button></div>
-<div class="warning">Keep your API key private. Use only the <b>Authorization: Bearer</b> or <b>X-API-Key</b> header. URL and body keys are rejected.</div></section>
-<div class="grid">
-<section class="card"><h2 id="test">Quick connection test</h2><p class="muted">Paste your API key here. The test sends it in a header, not in the URL.</p>
-<div class="field"><label for="apiKey">API key</label><input id="apiKey" type="password" autocomplete="off" placeholder="rs_live_…"></div>
-<div class="field"><label for="action">Test action</label><select id="action"><option value="balance">Wallet balance</option><option value="products">Products & stock</option><option value="orders">Recent orders</option></select></div>
-<div class="actions"><button class="btn" onclick="testApi()">Test API</button><button class="btn secondary" onclick="document.getElementById('apiKey').value='';document.getElementById('result').textContent='Result will appear here.'">Clear key</button></div><div id="result" class="result">Result will appear here.</div></section>
-<section class="card"><h2>Authentication</h2><p class="muted">Use one of these methods. Send the key only in an Authorization or X-API-Key header; URL/body key authentication is disabled.</p>
-<div class="endpoint"><span class="method">HEADER</span><code>Authorization: Bearer YOUR_KEY</code></div><div class="endpoint"><span class="method">HEADER</span><code>X-API-Key: YOUR_KEY</code></div>
-<p class="muted">If you see <code>missing_api_key</code>, include the key in an Authorization or X-API-Key header. Query-string keys are not accepted.</p></section>
-<section class="card"><h2 id="endpoints">Endpoints</h2>
-<div class="endpoint"><span class="method">GET</span><code>/api/v1/health</code><div class="muted">Public service check; no key needed.</div></div>
-<div class="endpoint"><span class="method">GET</span><code>/api/v1/products</code><div class="muted">Product list, reseller prices, and available stock.</div></div>
-<div class="endpoint"><span class="method">GET</span><code>/api/v1/balance</code><div class="muted">Your current wallet balance.</div></div>
-<div class="endpoint"><span class="method">POST</span><code>/api/v1/orders</code><div class="muted">Create an order; send product_id and quantity as JSON.</div></div>
-<div class="endpoint"><span class="method">GET</span><code>/api/v1/orders?limit=50</code><div class="muted">Paginated order history (default 50, max 100). While <code>has_more</code> is true, pass the returned <code>next_cursor</code> as <code>cursor</code> to get the next page.</div></div>
-<div class="endpoint"><span class="method">GET</span><code>/api/v1/orders/ORDER_ID</code><div class="muted">Check a single order and its delivery items.</div></div></section>
-<section class="card"><h2>Easy mode for reseller panels</h2><p class="muted">For panels that expect a single endpoint plus a separate key field:</p><pre id="panelUrl">BASE_URL/api/v1/index.php</pre><button class="btn secondary" onclick="copyPanel()">Copy panel URL</button><div class="warning">In your panel, put this endpoint in the URL field and your <code>rs_live_…</code> key in the separate API Key field. Your panel must support a custom Authorization or X-API-Key header.</div></section>
-<section class="card" style="grid-column:1/-1"><h2>Getting started</h2>
-<ol class="muted"><li>Open our Telegram bot, go to <b>Reseller API</b> and create your key (shown once, copy it). Keys look like <code>rs_live_...</code>.</li>
-<li>Top up your wallet with <b>Add Funds</b> in the bot. Orders are paid from this wallet.</li>
-<li>Test with the box above, then call the endpoints below.</li></ol>
-<p class="muted">If your key leaks, regenerate it in the bot; the old key stops working immediately. Every reply is JSON.</p></section>
-<section class="card" style="grid-column:1/-1"><h2>Easy mode (one URL)</h2>
-<p class="muted"><code>GET</code> or <code>POST</code> to <code>BASE_URL/api/v1/index.php</code> with an <code>action</code> parameter.</p>
-<table><tr><th>action</th><th>Aliases</th><th>Parameters</th><th>Does</th></tr>
-<tr><td><code>products</code></td><td>services, list, stock, items</td><td>none</td><td>Products, price, stock</td></tr>
-<tr><td><code>balance</code></td><td>profile, me</td><td>none</td><td>Wallet balance</td></tr>
-<tr><td><code>buy</code></td><td>create_order, purchase, add</td><td>product_id, quantity, optional customer_ref, idempotency_key</td><td>Place an order</td></tr>
-<tr><td><code>order</code></td><td>status, get_order, check</td><td>order_id</td><td>One order and its items</td></tr>
-<tr><td><code>orders</code></td><td>history</td><td>optional <code>limit</code> (1–100), <code>cursor</code></td><td>Paginated order history</td></tr>
-<tr><td><code>health</code></td><td></td><td>none</td><td>Server check (no key needed)</td></tr></table></section>
-<section class="card"><h2>Products response</h2><pre>{
-  "ok": true,
-  "currency": "shop_balance_units",
-  "products": [
-    {"id": 1, "name": "Netflix", "description": "...", "category": "...",
-     "kind": "auto", "price": 2.0, "stock": 3, "available": true}
-  ]
-}</pre><p class="muted"><code>price</code> is your price (your discount already applied). <code>original_price</code> is the normal shop price and <code>discount_percent</code> is your saving. When the shop gave you quantity discounts, <code>price_tiers</code> lists bulk prices (<code>min_qty</code> → <code>price</code>); the final unit price follows the quantity you order. Only instant-delivery (<code>auto</code>) products can be bought through the API.</p></section>
-<section class="card"><h2>Create order</h2><pre>POST BASE_URL/api/v1/orders
-Authorization: Bearer YOUR_KEY
-Idempotency-Key: order-1001
-Content-Type: application/json
+body{margin:0;background:radial-gradient(ellipse 60% 35% at 0 0,#22d3ee1f,transparent),radial-gradient(ellipse 60% 35% at 100% 0,#a855f71f,transparent),var(--bg);color:var(--ink);font:15px/1.65 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+a{color:var(--c1)}code,pre,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+code{background:#ffffff0f;border:1px solid #ffffff14;border-radius:6px;padding:1px 6px;font-size:.88em;color:#a5f3fc}
+.top{position:sticky;top:0;z-index:30;background:#05060de6;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.in{max-width:1120px;margin:auto;padding:9px 18px;display:flex;align-items:center;gap:12px}
+.brand{display:flex;align-items:center;gap:11px;font-weight:800;font-size:17px;line-height:1.15;color:var(--ink);text-decoration:none}.brand small{display:block;font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:var(--mu);font-weight:700}
+.logo{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:var(--g);color:#05060d;font-weight:900;overflow:hidden;flex:none;box-shadow:0 0 0 1px #ffffff22,0 0 22px #a855f755}.logo img{width:100%;height:100%;object-fit:cover;display:block}
+.pill{margin-left:auto;border:1px solid #3b2d63;background:#1b1433;color:#d8b4fe;padding:4px 10px;border-radius:99px;font-size:12px;font-weight:800}
+.wrap{max-width:1120px;margin:auto;padding:22px 18px 60px}
+.hero{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:26px;padding:32px;background:linear-gradient(135deg,#0f1c33,#0c0f1f 55%,#1a1030)}
+.hero:before{content:"";position:absolute;right:-80px;top:-120px;width:420px;height:420px;background:radial-gradient(circle,#a855f738,transparent 65%)}
+.eb{color:var(--c1);font-size:12px;font-weight:900;letter-spacing:.16em;text-transform:uppercase}
+h1{font-size:clamp(32px,6vw,52px);line-height:1.08;letter-spacing:-.04em;margin:10px 0 12px;position:relative}.gt{background:var(--g);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p{color:var(--mu);max-width:620px;margin:0 0 18px;position:relative}
+.url{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid #2c3558;background:#070914;border-radius:14px;padding:11px 14px;position:relative}.url code{flex:1;min-width:200px;background:none;border:0;font-size:14px;overflow-wrap:anywhere}
+.btn{border:0;border-radius:10px;padding:9px 16px;background:var(--g);color:#05060d;font-weight:900;font-size:14px;cursor:pointer}.btn.s{background:#1a2040;color:var(--ink);border:1px solid #333c66}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:16px}.st{border:1px solid var(--line);background:#ffffff06;border-radius:16px;padding:16px 10px;text-align:center}.st b{display:block;font-size:26px;letter-spacing:-.02em}.st span{color:var(--mu);font-size:12.5px}
+.layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:34px;margin-top:26px}
+.side{position:sticky;top:76px;align-self:start;max-height:calc(100vh - 90px);overflow:auto}.side h6{margin:18px 0 6px;font-size:11px;letter-spacing:.14em;color:var(--mu);font-weight:800}.side h6:first-child{margin-top:0}
+.side a{display:block;color:var(--mu);text-decoration:none;font-weight:600;padding:8px 12px;border-radius:10px;font-size:14px}.side a:hover{color:var(--ink)}.side a.on{background:#151a36;color:#fff;box-shadow:inset 0 0 0 1px #2c3558}
+section{margin-bottom:46px;scroll-margin-top:84px}
+.sh{display:flex;align-items:center;gap:12px;font-size:28px;letter-spacing:-.03em;margin:0 0 6px}.sh b{width:34px;height:34px;border-radius:10px;background:var(--g);color:#05060d;display:grid;place-items:center;font-size:15px;flex:none}
+.sub{color:var(--mu);margin:0 0 16px}
+.card{background:var(--p);border:1px solid var(--line);border-radius:20px;padding:22px;margin-bottom:14px;min-width:0}
+.steps{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}.step{background:var(--p);border:1px solid var(--line);border-radius:18px;padding:20px;position:relative}.step i{font-style:normal;display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:#151a36;border:1px solid #2c3558;font-size:22px;margin-bottom:10px}.step h3{margin:0 0 6px;font-size:17px}.step p{margin:0;color:var(--mu);font-size:14px}.step em{position:absolute;right:16px;top:14px;font-style:normal;font-size:11px;font-weight:800;color:var(--mu);letter-spacing:.1em}
+.flow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}.flow span{border:1px solid var(--line);background:var(--p);border-radius:12px;padding:8px 13px;font-size:13px}.flow u{width:22px;height:2px;background:var(--g);text-decoration:none}
+.note{display:flex;gap:12px;border:1px solid #1d4b55;background:#0a1d24;border-radius:14px;padding:13px 15px;margin-top:14px;font-size:14px}.note.w{border-color:#5a4513;background:#211a09;color:#fde68a}.note>span{font-size:18px}
+pre{margin:0;background:#070914;border:1px solid var(--line);border-radius:14px;padding:14px;font-size:12.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;color:#d6e2ff}
+pre .k{color:#7dd3fc;font-style:normal}pre .s{color:#86efac;font-style:normal}pre .n{color:#fcd34d;font-style:normal}pre .b{color:#f0abfc;font-style:normal}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:8px;border:1px solid var(--line);border-radius:14px;background:var(--p);margin-bottom:10px}.tabs button,.lt button{border:0;background:none;color:var(--mu);font:inherit;font-size:13.5px;font-weight:600;padding:7px 13px;border-radius:9px;cursor:pointer;white-space:nowrap}.tabs button.on{background:#5b5cf0;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff}
+.win{border:1px solid var(--line);border-radius:16px;background:var(--p);overflow:hidden}.bar{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}.dot{width:11px;height:11px;border-radius:50%;margin-right:2px}.lt{display:flex;gap:2px;flex:1;overflow-x:auto}.lt button.on{color:#fff;box-shadow:inset 0 -2px 0 var(--c1)}.win pre{border:0;border-radius:0;background:none}
+.ep{border:1px solid var(--line);border-radius:16px;background:var(--p);margin-bottom:10px;overflow:hidden}.eh{display:flex;align-items:center;gap:12px;width:100%;border:0;background:none;color:var(--ink);padding:14px 16px;font:inherit;cursor:pointer;text-align:left}.eh .pth{font-family:ui-monospace,Menlo,monospace;font-size:14px;overflow-wrap:anywhere}.eh .ds{margin-left:auto;color:var(--mu);font-size:13px;text-align:right}.eh .ch{color:var(--mu);transition:transform .2s}.ep.open .ch{transform:rotate(180deg)}
+.m{font-size:11px;font-weight:900;padding:4px 9px;border-radius:7px;letter-spacing:.04em;background:#0e3a46;color:#67e8f9;flex:none}.m.POST{background:#1c2b5a;color:#93b4ff}.m.PUT{background:#4a3410;color:#fbbf24}.m.DELETE{background:#4a1530;color:#fb7185}
+.eb2{display:none;padding:0 16px 16px;border-top:1px solid var(--line)}.ep.open .eb2{display:block}.eb2 h5{margin:16px 0 8px;font-size:11px;letter-spacing:.13em;color:var(--mu)}.eb2 p{color:var(--mu);margin:14px 0 0;font-size:14.5px}
+.try{border:1px solid var(--line);border-radius:14px;padding:12px;background:#070914}.try input,.try textarea,.cal input,.key input{width:100%;background:#0a0d1c;border:1px solid #333c66;border-radius:10px;color:var(--ink);font:inherit;padding:10px 12px;margin-bottom:8px}.try textarea{font:12.5px ui-monospace,Menlo,monospace;min-height:110px}.try .out{white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.6 ui-monospace,Menlo,monospace;color:#a5f3fc;margin-top:10px}
+.key{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}.key input{flex:1;min-width:180px;margin:0}
+.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13.5px;min-width:480px}td,th{text-align:left;padding:11px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mu);font-size:11.5px;letter-spacing:.09em;text-transform:uppercase}td:nth-child(2){font-family:ui-monospace,Menlo,monospace;color:#c4b5fd}
+.h{display:inline-block;min-width:44px;text-align:center;border:1px solid #333c66;border-radius:8px;padding:1px 8px;font-size:12.5px;font-weight:700}.h.e4{color:#fbbf24}.h.e5{color:#fb7185}
+.cal{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.cal label{font-size:12.5px;color:var(--mu);display:block;margin-bottom:5px}.res{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:6px}.res div{border:1px solid var(--line);background:#ffffff06;border-radius:14px;text-align:center;padding:16px 6px}.res b{display:block;font-size:24px;color:#4ade80}.res span{font-size:12.5px;color:var(--mu)}
+.gp{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.gp .step{padding:18px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.chips code{padding:3px 10px}
+ol.o{padding-left:20px;margin:0}ol.o li{margin:8px 0}
+footer{border-top:1px solid var(--line);padding:22px 18px;text-align:center;color:var(--mu);font-size:13px;line-height:1.8}
+@media(max-width:900px){.layout{grid-template-columns:1fr;gap:0}.side{position:sticky;top:64px;z-index:20;display:flex;gap:4px;overflow-x:auto;max-height:none;background:#05060df2;padding:8px 0;margin:0 -18px 14px;padding-left:18px;border-bottom:1px solid var(--line)}.side h6{display:none}.side a{white-space:nowrap;padding:7px 13px;font-size:13px;border:1px solid var(--line);border-radius:99px}.stats{grid-template-columns:repeat(2,1fr)}.gp{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){.hero{padding:22px;border-radius:20px}.steps,.gp{grid-template-columns:1fr}.cal,.res{grid-template-columns:1fr}.sh{font-size:24px}.card{padding:16px}.eh .ds{display:none}.url .btn{width:100%}.wrap{padding:14px 12px 40px}}
+</style></head><body>
+<header class="top"><div class="in"><a class="brand" href="#top"><span class="logo"><img src="/api/logo" alt="Digital Store" onerror="this.replaceWith('DS')"></span><span>Digital Store<small>Reseller API</small></span></a><span class="pill">v1 · JSON</span></div></header>
+<div class="wrap" id="top">
+<div class="hero"><div class="eb">Reseller API · v1</div><h1>Sell Digital.<br><span class="gt">Get Better.</span></h1>
+<p>Check live products and stock, read your wallet balance, place orders and get the delivered codes straight in the response, from your own bot or website.</p>
+<div class="url"><code id="base"></code><button class="btn" onclick="cp(base.textContent,this)">Copy endpoint</button></div></div>
+<div class="stats"><div class="st"><b>20</b><span>max quantity / order</span></div><div class="st"><b>90</b><span>requests / minute / key</span></div><div class="st"><b>0</b><span>double charges (idempotent)</span></div><div class="st"><b>Instant</b><span>codes in the response</span></div></div>
+<div class="layout"><nav class="side" id="side"></nav><main>
+<section id="start"><h2 class="sh"><b>1</b>Quick start</h2><p class="sub">Four steps from zero to your first sale.</p>
+<div class="steps"><div class="step"><i>🔑</i><h3>Get your key</h3><p>In the Digital Store bot open <b>Reseller API</b> and create your API key. It is shown once, so save it.</p></div>
+<div class="step"><i>💰</i><h3>Top up your wallet</h3><p>Orders are paid from your wallet. Use <b>Add Funds</b> in the bot and check it any time with <code>GET /balance</code>.</p></div>
+<div class="step"><i>📦</i><h3>List the products</h3><p><code>GET /products</code> gives your prices and live stock. Show them in your own bot with your own margin.</p></div>
+<div class="step"><i>🚀</i><h3>Place orders</h3><p>When your customer pays you, call <code>POST /orders</code> and send them the <code>items</code> from the reply.</p></div></div>
+<div class="flow"><span>Customer pays you</span><u></u><span>Your server calls POST /orders</span><u></u><span>Wallet is charged</span><u></u><span>Codes in response → customer</span></div></section>
+<section id="auth"><h2 class="sh"><b>2</b>Authentication</h2><p class="sub">Send your key in a header with every request. Either form works:</p>
+<div class="card"><pre>Authorization: Bearer rs_live_xxxxxxxxxxxxxxxx
 
-{"product_id": 1, "quantity": 2, "customer_ref": "buyer-55"}</pre>
-<p class="muted">Max quantity per order: <b>20</b>. Reply <code>201</code>:</p><pre>{
-  "ok": true,
-  "order": {"id": "RSL-1A2B3C4D5E6F", "product_id": 1, "product_name": "Netflix",
-    "quantity": 2, "unit_price": 2.0, "amount": 4.0, "status": "paid",
-    "items": ["a@x:1", "b@x:2"], "customer_ref": "buyer-55",
-    "created_at": "2026-10-18T12:27:20+00:00"},
-  "balance": 6.0
-}</pre></section>
-<section class="card"><h2>Idempotency (important)</h2><p class="muted">Send a unique <code>Idempotency-Key</code> header (or <code>idempotency_key</code> field) with every order. If your request times out and you retry with the same key, you get the original order back with <code>"replayed": true</code> and you are <b>not charged twice</b>.</p>
-<h2 style="margin-top:18px">Order status</h2><p class="muted"><code>GET /api/v1/orders/ORDER_ID</code> returns the order and its delivered <code>items</code>.</p></section>
-<section class="card"><h2 id="errors">Errors</h2><p class="muted">Always <code>{"ok": false, "error": "code"}</code>.</p>
-<table><tr><th>HTTP</th><th>error</th><th>Meaning</th></tr>
-<tr><td>400</td><td>product_id_and_quantity_must_be_integers</td><td>Bad input</td></tr>
-<tr><td>400</td><td>quantity_must_be_between_1_and_20</td><td>Quantity out of range</td></tr>
-<tr><td>400</td><td>unknown_action</td><td>Wrong action</td></tr>
-<tr><td>400</td><td>invalid_cursor / invalid_limit</td><td>Bad order-history pagination values</td></tr>
-<tr><td>401</td><td>missing_api_key / invalid_api_key</td><td>No key in a header, or wrong/inactive key</td></tr>
-<tr><td>402</td><td>insufficient_balance</td><td>Wallet too low (reply has required and balance)</td></tr>
-<tr><td>403</td><td>reseller_disabled</td><td>Access disabled, contact support</td></tr>
-<tr><td>404</td><td>product_not_found / order_not_found / not_found</td><td>Not found or wrong URL</td></tr>
-<tr><td>429</td><td>rate_limit_exceeded</td><td>Per-IP or per-reseller limit reached; wait a moment and retry</td></tr>
-<tr><td>405</td><td>method_not_allowed</td><td>Wrong HTTP method</td></tr>
-<tr><td>409</td><td>idempotency_key_reused</td><td>Same idempotency key used with different order details</td></tr>
-<tr><td>409</td><td>insufficient_stock</td><td>Not enough stock</td></tr>
-<tr><td>409</td><td>manual_products_not_supported_by_api</td><td>Product is not instant-delivery</td></tr>
-<tr><td>500</td><td>server_error</td><td>Retry; contact support if it continues</td></tr></table></section>
-<section class="card"><h2 id="examples">Code examples</h2><p class="muted">curl</p><pre>curl "BASE_URL/api/v1/index.php?action=products" \
-  -H "Authorization: Bearer YOUR_KEY"
+<i class="n"># or</i>
+X-API-Key: rs_live_xxxxxxxxxxxxxxxx</pre>
+<div class="note w"><span>⚠️</span><div><b>Keep the key on your server.</b> Keys in a URL, form field or JSON body are rejected. Anyone with the key can spend your wallet. Leaked? Regenerate it in the bot and the old key stops working.</div></div>
+<p style="margin:16px 0 4px;font-weight:700;font-size:14px">Your key for the “Try it” buttons below</p>
+<div class="key"><input id="k" type="password" autocomplete="off" placeholder="rs_live_…"><button class="btn s" onclick="k.type=k.type=='password'?'text':'password'">Show</button><button class="btn" onclick="sessionStorage.setItem('dskey',k.value.trim());this.textContent='Saved ✓';setTimeout(()=>this.textContent='Use key',1400)">Use key</button></div>
+<p class="sub" style="margin:8px 0 0;font-size:12.5px">🔒 Stays in this browser tab only and is sent only to this server.</p></div></section>
+<section id="code"><h2 class="sh"><b>3</b>Code examples</h2><p class="sub">Pick an action and a language, copy, replace <code>YOUR_API_KEY</code>, done.</p>
+<div class="tabs" id="at"></div><div class="win"><div class="bar"><i class="dot" style="background:#ff5f57"></i><i class="dot" style="background:#febc2e"></i><i class="dot" style="background:#28c840"></i><div class="lt" id="lt"></div><button class="btn s" style="padding:4px 12px;font-size:12px" id="cc">Copy</button></div><pre id="cb"></pre></div></section>
+<section id="eps"><h2 class="sh"><b>4</b>Endpoints</h2><p class="sub">Tap an endpoint to open it. Each one has a live <b>Try it</b> box that uses your key.</p><div id="el"></div>
+<div class="card"><h3 style="margin:0 0 6px">Easy mode for reseller panels</h3><p class="sub" style="margin-bottom:10px">Panels that want one URL plus a key field (for example Goatsell): put <code id="b2"></code> in the URL field and your key in the API Key field. The panel must send the key as a header. <code>GET</code> or <code>POST</code> with an <code>action</code> parameter:</p>
+<div class="tw"><table><tr><th>action</th><th>Aliases</th><th>Parameters</th></tr><tr><td>products</td><td>services, list, stock, items</td><td>none</td></tr><tr><td>balance</td><td>profile, me</td><td>none</td></tr><tr><td>buy</td><td>create_order, purchase, add</td><td>product_id, quantity, customer_ref, idempotency_key</td></tr><tr><td>order</td><td>status, get_order, check</td><td>order_id</td></tr><tr><td>orders</td><td>history</td><td>limit, cursor</td></tr><tr><td>health</td><td></td><td>none (no key)</td></tr></table></div></div></section>
+<section id="errors"><h2 class="sh"><b>5</b>Errors</h2><p class="sub">Always the same shape. Branch on <code>error</code>, it never changes.</p>
+<div class="card"><pre id="ej"></pre><div class="tw" style="margin-top:14px"><table id="et"><tr><th>HTTP</th><th>Code</th><th>What it means</th></tr></table></div></div></section>
+<section id="safe"><h2 class="sh"><b>6</b>Safe ordering &amp; retries</h2><p class="sub">Networks fail. Make sure a retry can never buy twice.</p>
+<div class="card"><p style="margin-top:0">Send a unique <code>Idempotency-Key</code> header (or <code>idempotency_key</code> field) with every order. Retry with the same key and you get the original order back with <code>"replayed": true</code>. You are <b>not charged twice</b>.</p>
+<pre><i class="n"># First call → 201 Created, wallet charged</i>
+curl -X POST "<span class="u"></span>/orders" -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Idempotency-Key: order-1001" -H "Content-Type: application/json" \
+  -d '{"product_id":1,"quantity":1}'
 
-curl -X POST "BASE_URL/api/v1/orders" \
-  -H "Authorization: Bearer YOUR_KEY" \
-  -H "Idempotency-Key: order-1001" \
-  -H "Content-Type: application/json" \
-  -d '{"product_id":1,"quantity":2}'</pre><p class="muted">Python</p><pre>import requests
-BASE = "BASE_URL/api/v1/index.php"
-H = {"Authorization": "Bearer YOUR_KEY"}
-print(requests.get(BASE, params={"action": "products"}, headers=H).json())
-r = requests.post(BASE, headers=H, data={"action": "buy", "product_id": 1,
-                  "quantity": 2, "idempotency_key": "order-1001"})
-print(r.status_code, r.json())</pre><p class="muted">PHP</p><pre>$ch = curl_init("BASE_URL/api/v1/index.php");
-curl_setopt_array($ch, [
-  CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true,
-  CURLOPT_HTTPHEADER => ["Authorization: Bearer YOUR_KEY"],
-  CURLOPT_POSTFIELDS => http_build_query(["action" => "buy", "product_id" => 1,
-    "quantity" => 2, "idempotency_key" => "order-1001"]),
-]);
-$res = json_decode(curl_exec($ch), true);</pre></section>
-<section class="card"><h2>Made-to-order OTP flow</h2><ol class="muted">
-<li>The seller opens the admin panel, <b>Resellers API</b>, and taps <b>I'm Online</b>. If the page stops heartbeating for 3 minutes, the API reports the seller offline.</li>
-<li>Your bot calls <code>GET /api/v1/seller-status</code>. Show "Request OTP" only when online.</li>
-<li>On customer request, call <code>POST /api/v1/orders/ORDER_ID/request-otp</code>. Offline seller returns <code>409 seller_offline</code>.</li>
-<li>Poll <code>GET /api/v1/orders/ORDER_ID</code>. When status is <code>otp_ready</code>, send the <code>otp</code> field to the matching customer.</li>
-<li>When status is <code>completed</code>, send <code>profile</code> and <code>pin</code> to that same customer.</li></ol>
-<p class="muted">Statuses: processing, otp_requested, otp_ready, completed. Keep OTP/PIN private and never log them.</p></section>
-<section class="card"><h2>Tips</h2><ul class="muted"><li>Check <code>balance</code> before big orders.</li><li>Cache <code>products</code> only briefly; stock changes with every sale.</li><li>Always send an idempotency key on <code>buy</code>. When retrying, reuse the same key with exactly the same product, quantity and customer reference.</li><li>Order history returns 50 records by default; use <code>limit=1..100</code> and <code>next_cursor</code> to page.</li><li>Use <code>https://</code> and the full path <code>/api/v1/index.php</code> in reseller panels (not only the domain).</li></ul></section>
-</div><footer>© Digital Store · Get Digital. Get Better!<br>Keep keys private · Use an idempotency key when creating orders to avoid duplicate charges.</footer></div>
+<i class="n"># Same call again (timeout, retry, double click) → same order, NOT charged</i></pre>
+<div class="note"><span>♻️</span><div>Reuse the key only with exactly the same product, quantity and customer ref. Different details give <code>409 idempotency_key_reused</code>.</div></div>
+<div class="note"><span>⏱️</span><div><b>Rate limit:</b> 90 requests per minute per key (120 per IP). Over the limit you get <code>429 rate_limit_exceeded</code>, so wait a moment and retry.</div></div>
+<div class="note"><span>📄</span><div><b>Order history</b> returns 50 orders by default (<code>limit</code> 1–100). While <code>has_more</code> is true, pass <code>next_cursor</code> back as <code>cursor</code>.</div></div></div></section>
+<section id="otp"><h2 class="sh"><b>7</b>Made-to-order OTP flow</h2><p class="sub">For products where the seller delivers the OTP by hand.</p>
+<div class="card"><ol class="o"><li>The seller taps <b>I’m Online</b> in the admin panel (Resellers API). If the page stops heartbeating for 3 minutes, the seller counts as offline.</li><li>Your bot calls <code>GET /seller-status</code> and shows “Request OTP” only when <code>online</code> is true.</li><li>When the customer taps it, call <code>POST /orders/{id}/request-otp</code>. Offline gives <code>409 seller_offline</code>.</li><li>Poll <code>GET /orders/{id}</code>. At <code>otp_ready</code>, send the <code>otp</code> field to that customer.</li><li>At <code>completed</code>, send <code>profile</code> and <code>pin</code> to the same customer.</li></ol>
+<div class="chips"><code>processing</code><code>otp_requested</code><code>otp_ready</code><code>completed</code></div>
+<div class="note w"><span>🔐</span><div>OTP and PIN are sensitive. Match them to your own customer mapping, never log them or post them in public channels.</div></div></div></section>
+<section id="calc"><h2 class="sh"><b>8</b>Profit calculator</h2><p class="sub">You pay the Digital Store price, you sell at your own price. Play with the numbers.</p>
+<div class="card cal-w"><div class="cal"><div><label>Your cost (store price)</label><input id="c1" type="number" step="0.01" value="1.00"></div><div><label>Your selling price</label><input id="c2" type="number" step="0.01" value="1.50"></div><div><label>Orders / month</label><input id="c3" type="number" value="200"></div></div>
+<div class="res"><div><b id="r1">$0.50</b><span>profit per sale</span></div><div><b id="r2">33.3%</b><span>margin</span></div><div><b id="r3">$100.00</b><span>profit per month</span></div></div>
+<p class="sub" style="margin:12px 0 0;font-size:12.5px">Payment-gateway or marketplace fees on your side are not included.</p></div></section>
+<section id="good"><h2 class="sh"><b>9</b>Good practice</h2><p class="sub" style="margin-bottom:14px"> </p>
+<div class="gp"><div class="step"><i>🛡️</i><h3>Check before you sell</h3><p>Call <code>GET /products</code> or <code>GET /balance</code> before taking your customer’s money. Stock is shared and can drop at any time.</p></div>
+<div class="step"><i>♻️</i><h3>Always send an idempotency key</h3><p>One per customer order. Retries become safe and a timeout never double charges.</p></div>
+<div class="step"><i>🐢</i><h3>Back off on 429</h3><p>Wait a moment and try again. Don’t hammer the API.</p></div>
+<div class="step"><i>💾</i><h3>Store the codes</h3><p>Save <code>items</code> on your side right away, then deliver. You can re-read any order later.</p></div>
+<div class="step"><i>⚡</i><h3>Cache products briefly</h3><p>Stock changes with every sale, so cache <code>products</code> for a few seconds only.</p></div>
+<div class="step"><i>🔒</i><h3>Keep the key on your server</h3><p>Never in a website, app or public repo. Use https:// and the full path in panels.</p></div></div></section>
+</main></div></div>
+<footer>© Digital Store · Get Digital. Get Better!<br>Reseller API v1 · Keep your key private</footer>
 <script>
-const base = location.origin;
-document.getElementById('baseUrl').textContent = base + '/api/v1/index.php';
-document.getElementById('panelUrl').textContent = base + '/api/v1/index.php';
-function copyText(t){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(()=>{}).catch(()=>prompt('Copy this:',t));}else prompt('Copy this:',t)}
-function copyBase(){copyText(base+'/api/v1/index.php')} function copyPanel(){copyText(base+'/api/v1/index.php')}
-async function testApi(){const key=document.getElementById('apiKey').value.trim();const action=document.getElementById('action').value;const out=document.getElementById('result');if(!key){out.textContent='Enter your API key first.';return}out.textContent='Connecting…';try{const r=await fetch(base+'/api/v1/index.php?action='+encodeURIComponent(action),{headers:{'Authorization':'Bearer '+key,'Accept':'application/json'}});const body=await r.text();let pretty=body;try{pretty=JSON.stringify(JSON.parse(body),null,2)}catch(e){}out.textContent='HTTP '+r.status+'
-'+pretty}catch(e){out.textContent='Could not connect. Check the deployed web service and endpoint. '+e.message}}
-
-document.querySelectorAll('.method').forEach(m=>{if(m.textContent.trim()==='POST')m.classList.add('post')});
-document.querySelectorAll('table').forEach(t=>{const w=document.createElement('div');w.className='tw';t.parentNode.insertBefore(w,t);w.appendChild(t)});
-document.querySelectorAll('pre').forEach(pr=>{if(pr.id==='panelUrl')return;const w=document.createElement('div');w.className='cw';pr.parentNode.insertBefore(w,pr);w.appendChild(pr);const b=document.createElement('button');b.className='cp';b.textContent='Copy';b.onclick=()=>{copyText(pr.textContent);b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1400)};w.appendChild(b)});
-</script></body></html>"""
+const O=location.origin,B=O+'/api/v1',$=id=>document.getElementById(id);
+function cp(t,b){const d=()=>{if(b){const o=b.textContent;b.textContent='Copied ✓';setTimeout(()=>b.textContent=o,1300)}};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(d,()=>prompt('Copy this:',t));else prompt('Copy this:',t)}
+$('base').textContent=B+'/index.php';$('b2').textContent=B+'/index.php';$('k').value=sessionStorage.getItem('dskey')||'';
+document.querySelectorAll('.u').forEach(e=>e.textContent=B);
+const hl=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/("(?:[^"\\]|\\.)*")(\s*:)?|\b(true|false|null)\b|(-?\d+\.?\d*)/g,(m,a,c,b,n)=>a?(c?`<i class=k>${a}</i>${c}`:`<i class=s>${a}</i>`):b?`<i class=b>${b}</i>`:`<i class=n>${n}</i>`);
+const J=o=>JSON.stringify(o,null,2);
+const ord={id:'RSL-1A2B3C4D5E6F',product_id:1,product_name:'Netflix',quantity:2,unit_price:2.0,amount:4.0,status:'paid',items:['a@x:1','b@x:2'],customer_ref:'buyer-55',created_at:'2026-12-15T12:27:20+00:00'};
+const E=[
+{m:'GET',p:'/health',t:'Server check',a:0,d:'Public service check. No key needed.',r:{ok:true}},
+{m:'GET',p:'/balance',t:'Wallet balance',d:'Checks that your key works and returns your wallet balance. A good first call.',r:{ok:true,reseller_id:1,balance:10.0}},
+{m:'GET',p:'/products',t:'List products',d:'Active products with your price (discount already applied) and live stock. Only auto (instant delivery) products can be bought through the API. Cache for a few seconds.',r:{ok:true,currency:'shop_balance_units',products:[{id:1,name:'Netflix',category:'Streaming',kind:'auto',price:2.0,original_price:2.5,discount_percent:20,stock:3,available:true,price_tiers:[{min_qty:10,price:1.8}]}]}},
+{m:'POST',p:'/orders',t:'Place an order',b:{product_id:1,quantity:1,customer_ref:'buyer-55'},d:'Buys from your wallet and returns the codes in items. Max quantity 20. Send an Idempotency-Key header. Careful: Try it places a real order and charges your wallet.',r:{ok:true,order:ord,balance:6.0}},
+{m:'GET',p:'/orders',q:'?limit=5',t:'Order history',d:'Newest first. Pass next_cursor as cursor while has_more is true.',r:{ok:true,orders:[ord],next_cursor:null,has_more:false}},
+{m:'GET',p:'/orders/{id}',t:'Read one order',d:'One order with its delivered items. For made-to-order products it also shows otp, profile and pin when ready.',r:{ok:true,order:ord}},
+{m:'GET',p:'/seller-status',t:'Seller online?',d:'Shows whether the seller is online for made-to-order OTP requests.',r:{ok:true,online:true,status:'online',message:'Seller online — OTP requests may be submitted'}},
+{m:'POST',p:'/orders/{id}/request-otp',t:'Request OTP',d:'Asks the seller for the OTP of a made-to-order. 409 seller_offline if the seller is offline.',r:{ok:true,order:{id:'RSL-1A2B3C4D5E6F',status:'otp_requested'},message:'OTP request sent to seller queue'}}];
+$('el').innerHTML=E.map((e,i)=>`<div class="ep" id="e${i}"><button class="eh" onclick="this.parentNode.classList.toggle('open')"><span class="m ${e.m}">${e.m}</span><span class="pth">/api/v1${e.p}</span><span class="ds">${e.t}</span><span class="ch">⌄</span></button><div class="eb2"><p>${e.d}</p><h5>EXAMPLE RESPONSE</h5><pre>${hl(J(e.r))}</pre><h5>TRY IT</h5><div class="try">${e.p.includes('{id}')?`<input id="i${i}" placeholder="Order id, e.g. RSL-1A2B3C4D5E6F">`:''}${e.b?`<textarea id="b${i}">${J(e.b)}</textarea>`:''}<button class="btn" onclick="send(${i})">Send request</button><div class="out" id="o${i}"></div></div></div></div>`).join('');
+async function send(i){const e=E[i],o=$('o'+i);let p=e.p;if(p.includes('{id}')){const v=$('i'+i).value.trim();if(!v){o.textContent='Enter the order id first.';return}p=p.replace('{id}',encodeURIComponent(v))}
+const key=sessionStorage.getItem('dskey')||'';if(e.a!==0&&!key){o.textContent='Add your API key in section 2 first.';return}
+const h={Accept:'application/json'},init={method:e.m,headers:h};if(e.a!==0)h.Authorization='Bearer '+key;if(e.b){h['Content-Type']='application/json';h['Idempotency-Key']='try-'+Date.now();init.body=$('b'+i).value}
+o.textContent='Sending…';try{const r=await fetch(B+p+(e.q||''),init),t=await r.text();let x=t;try{x=J(JSON.parse(t))}catch(_){}o.textContent='HTTP '+r.status+'\n'+x}catch(err){o.textContent='Could not connect: '+err.message}}
+const A={products:{t:'List products',m:'GET',p:'/products'},balance:{t:'Check balance',m:'GET',p:'/balance'},buy:{t:'Buy (place order)',m:'POST',p:'/orders',b:{product_id:1,quantity:1,customer_ref:'buyer-55'}},order:{t:'Order status',m:'GET',p:'/orders/ORDER_ID'},orders:{t:'Order history',m:'GET',p:'/orders?limit=50'}};
+const L={curl:'cURL',py:'Python',js:'Node.js',php:'PHP'};let ca='buy',cl='curl';
+function gen(a,l){const x=A[a],u=B+x.p,bj=x.b?J(x.b):'',post=!!x.b;
+if(l=='curl')return `curl ${post?'-X POST ':''}"${u}" \\\n  -H "Authorization: Bearer YOUR_API_KEY"`+(post?` \\\n  -H "Idempotency-Key: order-1001" \\\n  -H "Content-Type: application/json" \\\n  -d '${bj}'`:'');
+if(l=='py')return `import requests\n\nH = {"Authorization": "Bearer YOUR_API_KEY"${post?', "Idempotency-Key": "order-1001"':''}}\nr = requests.${post?'post':'get'}("${u}", headers=H${post?', json='+JSON.stringify(x.b):''})\nprint(r.status_code, r.json())`;
+if(l=='js')return `const r = await fetch("${u}", {\n  method: "${x.m}",\n  headers: {\n    "Authorization": "Bearer YOUR_API_KEY"${post?',\n    "Idempotency-Key": "order-1001",\n    "Content-Type": "application/json"':''}\n  }${post?',\n  body: JSON.stringify('+JSON.stringify(x.b)+')':''}\n});\nconsole.log(r.status, await r.json());`;
+return `<?php\n$ch = curl_init("${u}");\ncurl_setopt_array($ch, [\n  CURLOPT_RETURNTRANSFER => true,${post?'\n  CURLOPT_POST => true,\n  CURLOPT_POSTFIELDS => json_encode('+JSON.stringify(x.b)+'),':''}\n  CURLOPT_HTTPHEADER => [\n    "Authorization: Bearer YOUR_API_KEY"${post?',\n    "Idempotency-Key: order-1001",\n    "Content-Type: application/json"':''}\n  ],\n]);\necho curl_exec($ch);`}
+function drawC(){$('at').innerHTML=Object.keys(A).map(k=>`<button class="${k==ca?'on':''}" onclick="ca='${k}';drawC()">${A[k].t}</button>`).join('');$('lt').innerHTML=Object.keys(L).map(k=>`<button class="${k==cl?'on':''}" onclick="cl='${k}';drawC()">${L[k]}</button>`).join('');$('cb').textContent=gen(ca,cl)}
+$('cc').onclick=function(){cp($('cb').textContent,this)};drawC();
+$('ej').innerHTML=hl(J({ok:false,error:'insufficient_balance',required:4.0,balance:1.5}));
+const ER=[[400,'product_id_and_quantity_must_be_integers','Bad input.'],[400,'quantity_must_be_between_1_and_20','Quantity out of range.'],[400,'unknown_action','Wrong action in easy mode.'],[400,'invalid_cursor / invalid_limit','Bad order-history pagination values.'],[401,'missing_api_key','No key in an Authorization or X-API-Key header.'],[401,'invalid_api_key','Wrong or inactive key.'],[402,'insufficient_balance','Wallet too low. Reply has required and balance.'],[403,'reseller_disabled','Your access is disabled. Contact support.'],[404,'product_not_found / order_not_found','No such product or order (or it is not yours).'],[405,'method_not_allowed','Wrong HTTP method.'],[409,'insufficient_stock','Not enough stock.'],[409,'manual_products_not_supported_by_api','Product is not instant delivery.'],[409,'idempotency_key_reused','Same key used with different order details.'],[409,'seller_offline','Seller is offline, OTP cannot be requested.'],[409,'order_not_waiting_for_otp','Order is not in a state that accepts an OTP request.'],[429,'rate_limit_exceeded','Too many requests. Wait a moment and retry.'],[500,'server_error','Try again. Contact support if it continues.']];
+$('et').insertAdjacentHTML('beforeend',ER.map(r=>`<tr><td><span class="h ${r[0]>=500?'e5':r[0]>=400?'e4':''}">${r[0]}</span></td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join(''));
+function calc(){const c=+$('c1').value||0,s=+$('c2').value||0,n=+$('c3').value||0,p=s-c;$('r1').textContent='$'+p.toFixed(2);$('r2').textContent=(s>0?p/s*100:0).toFixed(1)+'%';$('r3').textContent='$'+(p*n).toFixed(2)}
+['c1','c2','c3'].forEach(i=>$(i).oninput=calc);
+const S=[['START',[['start','Quick start'],['auth','Authentication'],['code','Code examples']]],['REFERENCE',[['eps','Endpoints'],['errors','Errors'],['safe','Safe ordering'],['otp','OTP flow']]],['EXTRAS',[['calc','Profit calculator'],['good','Good practice']]]];
+$('side').innerHTML=S.map(g=>`<h6>${g[0]}</h6>`+g[1].map(l=>`<a href="#${l[0]}" data-s="${l[0]}">${l[1]}</a>`).join('')).join('');
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){document.querySelectorAll('.side a').forEach(a=>a.classList.toggle('on',a.dataset.s==e.target.id))}}),{rootMargin:'-20% 0px -70% 0px'});
+document.querySelectorAll('main section').forEach(s=>io.observe(s));
+</script></body></html>
+"""
     html = html.replace("BASE_URL", base)
     return html, 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}
 
