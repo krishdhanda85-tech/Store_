@@ -897,8 +897,14 @@ class ShopDB(Database):
                         alerts.append(f"⚠️ Supplier {s['name']} is not reachable - its stock was not refreshed.")
                     else:
                         results[s["id"]] = cat
+        new_stock_alerts = []          # (pid, added, total_before) -> sent after the DB work is done
         c = self.conn()
         try:
+            try:                       # supplier stock the shop showed BEFORE this refresh (per product)
+                old_ps = {r["product_id"]: int(r["provider_stock"] or 0)
+                          for r in c.execute("SELECT product_id, provider_stock FROM provider_map").fetchall()}
+            except Exception:
+                old_ps = {}
             names = {s["id"]: s["name"] for s in self.list_suppliers()}
             rows = c.execute("SELECT * FROM product_sources").fetchall()
             for r in rows:
@@ -931,6 +937,15 @@ class ShopDB(Database):
                 prod = prods.get(pid)
                 if not prod:
                     continue
+                try:                   # supplier added stock -> remember the exact amount for the Stock Alert
+                    if pid in old_ps:  # (no alert the first time a product is linked: nothing to compare with)
+                        nr = c.execute("SELECT provider_stock FROM provider_map WHERE product_id=?", (pid,)).fetchone()
+                        new_ps = int(nr["provider_stock"] or 0) if nr else 0
+                        if new_ps > old_ps[pid]:
+                            loc = c.execute("SELECT COUNT(*) n FROM stock WHERE product_id=? AND sold=0", (pid,)).fetchone()["n"]
+                            new_stock_alerts.append((pid, new_ps - old_ps[pid], int(loc) + old_ps[pid]))
+                except Exception:
+                    log.exception("sync: could not work out new supplier stock for product %s", pid)
                 for m in self._candidates(c, pid):
                     if int(m["stock"] or 0) > 0 and float(prod["price"]) <= float(m["cost"]):
                         alerts.append(f"⚠️ LOSS RISK: #{prod['id']} {prod['name']} sells at ${prod['price']:.2f} "
@@ -939,6 +954,11 @@ class ShopDB(Database):
             c.commit()
         finally:
             c.close()
+        for pid, added, before in new_stock_alerts:
+            try:
+                self.alert_new_stock(pid, added, before)      # same "Stock Alert!" as when you add stock yourself
+            except Exception:
+                log.exception("sync: stock alert for product %s failed", pid)
         return alerts
 
     # ------------------------------------------------------------ buying

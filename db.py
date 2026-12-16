@@ -862,11 +862,11 @@ class Database(GrowthMixin):
             return 0
         if not self._alert_cooldown_ok(f"alert_pd_{pid}", 6):     # same product: max one price alert per 6 hours
             return 0
-        name=self._h(p["name"])
-        text=(f"📉 <b>Price Drop!</b>\n\n<b>{name}</b>\n\n"
-              f"💰 Was: <s>${old:.2f} USDT</s>\n✅ Now: <b>${new:.2f} USDT</b>\n\n"
-              f"<i>Just limited time offer — buy now!</i>")
-        return self._queue_alert(pid, text, "🛒 " + self._buy_label(p["name"]), f"Price drop: {p['name']}")
+        # "{product}" is replaced by bot.py (premium product emoji + name), same as the Stock Alert
+        text=(f"📉 <b>Price Drop!</b>\n\nProduct: <b>{{product}}</b>\n"
+              f"Was: <s>${old:.2f} USDT</s>\nNow: <b>${new:.2f} USDT</b>\n\n"
+              f"<i>Limited time offer</i> — tap below to buy now.")
+        return self._queue_alert(pid, text, self._buy_label(p["name"]), f"Price drop: {p['name']}")
 
     # "{product}" is replaced by bot.py (product icon + name) when the message is sent
     def _stock_text(self, head, price, lines):
