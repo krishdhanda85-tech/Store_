@@ -1874,7 +1874,7 @@ def join_channel_markup():
     return Markup(rows)
 
 
-async def announce_sale(bot, product_name: str, quantity: int, order_id: str, source: str = "Shop"):
+async def announce_sale(bot, product_name: str, quantity: int, order_id: str, source: str = "Shop", pid=None):
     """Post the sale announcement to the sales GROUP (SALES_GROUP_ID). Bot must be a member of the group
     and allowed to send messages there."""
     if not sales_channel():
@@ -1887,12 +1887,22 @@ async def announce_sale(bot, product_name: str, quantity: int, order_id: str, so
                 uname = (await bot.get_me()).username or ""
             except Exception:
                 uname = ""
+        p_row, name_html, icon = None, esc(product_name), None
+        if pid:                              # premium product logo in the text and on the Buy Now button
+            try:
+                p_row = db.get_product_any(pid)
+                if p_row:
+                    name_html = card_name_html(p_row)
+                    icon = product_icon_for(p_row) if BUTTON_ICONS else None
+            except Exception:
+                p_row = None
         if uname:
-            markup = Markup([[Btn("🛒 Buy Now", url=f"https://t.me/{uname}", style="success")]])
+            markup = Markup([[Btn("Buy Now" if icon else "🛒 Buy Now", url=f"https://t.me/{uname}",
+                                  style="green", icon=icon, keep=True)]])
         await bot.send_message(
             chat_id=sales_channel(),
             text=(f"🚀 <b>New Purchase!</b>\n\n"
-                  f"📦 Product: <b>{esc(product_name)}</b>\n"
+                  f"📦 Product: <b>{name_html}</b>\n"
                   f"🔢 QTY: <b>{int(quantity)}</b>\n"
                   f"🧾 Order: <code>{esc(order_id)}</code>\n"
                   f"🔗 Source: {esc(source)}\n\n"
@@ -1904,6 +1914,24 @@ async def announce_sale(bot, product_name: str, quantity: int, order_id: str, so
     except Exception:
         log.exception("Could not post sale update to group %s (is the bot a member of the group "
                       "and allowed to send messages? check SALES_GROUP_ID)", sales_channel())
+
+
+async def announce_topup(bot, user_id, amount, method="Crypto"):
+    """Post 'Wallet Topped Up!' to the sales group (customer id is masked). Never breaks a deposit."""
+    try:
+        if not sales_channel() or str(db.get_setting("announce_topup", "1")) != "1":
+            return
+        u = str(user_id)
+        masked = f"{u[:2]}***{u[-3:]}" if len(u) > 5 else "***"
+        await bot.send_message(
+            chat_id=sales_channel(),
+            text=(f"💎 <b>Wallet Topped Up!</b>\n\n"
+                  f"✅ {masked} added <b>${money(amount)}</b>\n"
+                  f"🏦 via <b>{esc(method)}</b>\n\n"
+                  f"🚀 <b>Instant credit!</b>"),
+            parse_mode=HTML, disable_web_page_preview=True)
+    except Exception:
+        log.exception("Could not post wallet top-up to the sales group")
 
 
 async def send_start_screen(message, user, context):
@@ -2247,7 +2275,7 @@ async def _complete_checkout_intent(bot, dep_id):
     order_id, items = result
     c=db.conn(); c.execute("DELETE FROM checkout_payment_intents WHERE deposit_id=?",(dep_id,)); c.commit(); c.close()
     order=db.get_order(order_id); product=db.get_product_any(pid)
-    await announce_sale(bot, product["name"] if product else "Product", qty, order_id, "Telegram bot · direct payment")
+    await announce_sale(bot, product["name"] if product else "Product", qty, order_id, "Telegram bot · direct payment", pid=pid)
     language=lang(uid)
     try:
         await bot.send_message(uid, delivery_text(language, order, items), parse_mode=HTML)
@@ -2284,7 +2312,7 @@ async def cb_bal(update, context, arg):
         await asyncio.to_thread(db.promo_consume, uid)
     order = db.get_order(order_id)
     p_sold = db.get_product_any(pid)
-    await announce_sale(context.bot, p_sold["name"] if p_sold else "Product", qty, order_id, "Telegram bot")
+    await announce_sale(context.bot, p_sold["name"] if p_sold else "Product", qty, order_id, "Telegram bot", pid=pid)
     rows = []
     cdk_btn = None
     try:       # Netflix key (CDK): one tap opens the CDK bot and redeems the key
@@ -2440,6 +2468,7 @@ async def cb_dep_check(update, context, arg):
     await q.answer()
     if amount is None:
         return
+    await announce_topup(context.bot, uid, amount, "Crypto")
     bal = db.get_account(uid)["balance"] or 0
     await edit(q, tt(language, "dep_paid", amount=money(amount), bal=money(bal)),
                Markup([[Btn("🛍 " + tt(language, "browse"), callback_data="shop", style="success")]]))
@@ -3159,6 +3188,7 @@ async def text_msg(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 amount = db.credit_deposit(st["dep"])
                 if amount is not None:
                     await _complete_checkout_intent(context.bot, st["dep"])
+                    await announce_topup(context.bot, uid, amount, "Crypto")
                     bal = db.get_account(uid)["balance"] or 0
                     await msg.reply_text(tt(language, "dep_paid", amount=money(amount), bal=money(bal)), parse_mode=HTML)
         except Exception:
@@ -3391,6 +3421,7 @@ async def poll_deposits(context: ContextTypes.DEFAULT_TYPE):
         if amount is None:
             continue
         await _complete_checkout_intent(context.bot, d["id"])
+        await announce_topup(context.bot, d["user_id"], amount, "Crypto")
         language = lang(d["user_id"])
         bal = db.get_account(d["user_id"])["balance"] or 0
         try:
@@ -4835,6 +4866,7 @@ async def fampay_job(context: ContextTypes.DEFAULT_TYPE):
         d = db.approve_upi(dep_id, "fampay-auto")
         if not d:
             continue                      # an admin handled it first
+        await announce_topup(context.bot, d["user_id"], d["amount"], "UPI")
         try:
             bal = db.get_account(d["user_id"])["balance"] or 0
             await context.bot.send_message(

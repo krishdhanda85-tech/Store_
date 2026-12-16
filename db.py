@@ -863,15 +863,15 @@ class Database(GrowthMixin):
         if not self._alert_cooldown_ok(f"alert_pd_{pid}", 6):     # same product: max one price alert per 6 hours
             return 0
         # "{product}" is replaced by bot.py (premium product emoji + name), same as the Stock Alert
-        text=(f"📉 <b>Price Drop!</b>\n\nProduct: <b>{{product}}</b>\n"
-              f"Was: <s>${old:.2f} USDT</s>\nNow: <b>${new:.2f} USDT</b>\n\n"
-              f"<i>Limited time offer</i> — tap below to buy now.")
+        text=(f"📉 <b>Price Drop!</b>\n\n📦 Product: <b>{{product}}</b>\n"
+              f"💰 Was: <s>${old:.2f} USDT</s>\n✅ Now: <b>${new:.2f} USDT</b>\n\n"
+              f"⚡ <i>Limited time offer</i> — tap below to buy now.")
         return self._queue_alert(pid, text, self._buy_label(p["name"]), f"Price drop: {p['name']}")
 
     # "{product}" is replaced by bot.py (product icon + name) when the message is sent
     def _stock_text(self, head, price, lines):
-        return (f"{head}\n\nProduct: <b>{{product}}</b>\n{lines}"
-                f"Price: <b>${float(price or 0):.2f} USDT</b>\n\nTap below to buy now.")
+        return (f"{head}\n\n📦 Product: <b>{{product}}</b>\n{lines}"
+                f"💵 Price: <b>${float(price or 0):.2f} USDT</b>\n\n🛒 Tap below to buy now.")
 
     @staticmethod
     def _buy_label(name):
@@ -891,7 +891,7 @@ class Database(GrowthMixin):
         if not self._alert_cooldown_ok(f"alert_ns_{pid}", 1 if before<=0 else 6):
             return 0
         text=self._stock_text("🚨 <b>Stock Alert!</b>", p["price"],
-                              f"New stock added: <b>+{added}</b>\nTotal available: <b>{before+added}</b>\n")
+                              f"➕ New stock added: <b>+{added}</b>\n📊 Total available: <b>{before+added}</b>\n")
         return self._queue_alert(pid, text, self._buy_label(p["name"]), f"New stock: {p['name']}")
 
     def announce_new_products(self, limit=3):
@@ -911,7 +911,7 @@ class Database(GrowthMixin):
             c.commit(); c.close()
             if not claimed or str(self.get_setting("alert_newproduct", "1")) != "1":
                 continue
-            lines="" if manual else f"Total available: <b>{p['stock']}</b>\n"
+            lines="" if manual else f"📊 Total available: <b>{p['stock']}</b>\n"
             self._queue_alert(p["id"], self._stock_text("🆕 <b>New Product Added!</b>", p["price"], lines),
                               self._buy_label(p["name"]), f"New product: {p['name']}")
             done+=1
