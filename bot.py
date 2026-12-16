@@ -883,6 +883,13 @@ def _norm_emoji(s: str) -> str:
     return s.replace("\ufe0f", "").strip()
 
 
+def _good_emoji_key(k) -> bool:
+    """A rule key can be wrapped in <tg-emoji> only when it is ONE emoji (no spaces, no letters).
+    A key like '📉 📦' makes Telegram answer Entity_text_invalid and breaks /emoji."""
+    k = str(k or "")
+    return bool(k) and not re.search(r"[\s\w]", k) and len(k) <= 12
+
+
 def ui_button_icon(label: str):
     """(new_label, icon_id) for a button label, applying the admin's /emoji rules."""
     bmap = _jload("btn_icons", {})
@@ -937,11 +944,11 @@ def _promo_extra_lines(p):
 
 def allowed_hook_emojis():
     """Emoji characters that already have a premium/custom emoji rule (so Gemini can use them)."""
-    return [k for k, v in _jload("emoji_map", {}).items() if k and str(v).isdigit() and len(k) <= 4][:30]
+    return [k for k, v in _jload("emoji_map", {}).items() if _good_emoji_key(k) and str(v).isdigit() and len(k) <= 4][:30]
 
 
 def apply_emoji_map(text: str) -> str:
-    emap = {k: str(v) for k, v in _jload("emoji_map", {}).items() if k and str(v).isdigit()}
+    emap = {k: str(v) for k, v in _jload("emoji_map", {}).items() if _good_emoji_key(k) and str(v).isdigit()}
     if not emap or not PREMIUM_EMOJI:
         return noanim(text)
     pat = re.compile("(" + "|".join(re.escape(k) for k in sorted(emap, key=len, reverse=True)) + ")\ufe0f?")
@@ -1058,7 +1065,10 @@ def emoji_rules_text() -> str:
     emap, bmap = _jload("emoji_map", {}), _jload("btn_icons", {})
     lines = []
     for k, v in list(emap.items())[:40]:
-        lines.append(f'{k} → <tg-emoji emoji-id="{v}">{k}</tg-emoji>')
+        if _good_emoji_key(k):
+            lines.append(f'{k} → <tg-emoji emoji-id="{v}">{k}</tg-emoji>')
+        else:                                   # broken rule: show it as text so it can be deleted ("<rule> -")
+            lines.append(f'⚠️ {esc(k)} → (invalid rule, delete it: send  {esc(k)} -)')
     for k, v in list(bmap.items())[:40]:
         lines.append(f'button “{esc(k)}” → <tg-emoji emoji-id="{v}">🔹</tg-emoji>')
     return "\n".join(lines) or "— no rules yet —"
@@ -1138,7 +1148,11 @@ async def emoji_rule_text(update, context, st):
         if not left:
             continue
         if not re.search(r"\w", left) and len(left) <= 12:
-            emap[_norm_emoji(left)] = str(e.custom_emoji_id)
+            key = _norm_emoji(left.split()[-1] if left.split() else left)   # '📉 📦' + premium -> only 📦
+            if _good_emoji_key(key):
+                emap[key] = str(e.custom_emoji_id)
+            else:
+                continue
         else:
             bmap[" ".join(left.lower().split())[:60]] = str(e.custom_emoji_id)
         done.append(left)
