@@ -320,7 +320,16 @@ class Database(GrowthMixin):
         return self.final_price(uid, pid, default, qty, checkout)
 
     def set_product_price(self,pid,price):
-        c=self.conn(); c.execute("UPDATE products SET price=? WHERE id=?",(price,pid)); c.commit(); c.close()
+        c=self.conn()
+        r=c.execute("SELECT price FROM products WHERE id=?",(pid,)).fetchone()
+        try: old=float(r["price"]) if r and r["price"] is not None else None
+        except (TypeError, ValueError): old=None
+        c.execute("UPDATE products SET price=? WHERE id=?",(price,pid)); c.commit(); c.close()
+        if old is not None:                # same Price Drop alert as when the price is edited on the product page
+            try:
+                self.alert_price_drop(pid, old, float(price))
+            except Exception:
+                pass
 
     def set_user_price(self,username,pid,price):
         c=self.conn(); c.execute("INSERT OR REPLACE INTO user_prices VALUES(?,?,?)",(username,pid,price)); c.commit(); c.close()
@@ -860,8 +869,6 @@ class Database(GrowthMixin):
         c.close()
         if not p or not p["active"]:
             return 0
-        if not self._alert_cooldown_ok(f"alert_pd_{pid}", 6):     # same product: max one price alert per 6 hours
-            return 0
         # "{product}" is replaced by bot.py (premium product emoji + name), same as the Stock Alert
         text=(f"📉 <b>Price Drop!</b>\n\n📦 Product: <b>{{product}}</b>\n"
               f"💰 Was: <s>${old:.2f} USDT</s>\n✅ Now: <b>${new:.2f} USDT</b>\n\n"
@@ -888,8 +895,6 @@ class Database(GrowthMixin):
         c.close()
         if not p or not p["active"] or not p["announced"]:
             return 0                          # brand-new product: announce_new_products() sends it instead
-        if not self._alert_cooldown_ok(f"alert_ns_{pid}", 1 if before<=0 else 6):
-            return 0
         text=self._stock_text("🚨 <b>Stock Alert!</b>", p["price"],
                               f"➕ New stock added: <b>+{added}</b>\n📊 Total available: <b>{before+added}</b>\n")
         return self._queue_alert(pid, text, self._buy_label(p["name"]), f"New stock: {p['name']}")
