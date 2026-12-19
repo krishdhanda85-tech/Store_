@@ -11,6 +11,7 @@ from aiogram.types import BotCommand
 from . import admin, payments, user
 from . import config as cfg
 from . import database as d
+from .i18n import from_code
 from .ui import load_emojis
 
 log = logging.getLogger("alpha1")
@@ -23,6 +24,8 @@ class RegisterUser(BaseMiddleware):
         if u:
             await d.run("INSERT OR IGNORE INTO users(id,username) VALUES(?,?)", u.id, u.username or "")
             await d.run("UPDATE users SET username=? WHERE id=?", u.username or "", u.id)
+            await d.run("UPDATE users SET lang=? WHERE id=? AND (lang IS NULL OR lang='')",
+                        from_code(u.language_code), u.id)
         return await handler(event, data)
 
 

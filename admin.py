@@ -10,6 +10,7 @@ from aiogram.types import CallbackQuery, Message
 
 from . import config as cfg
 from . import database as d
+from .i18n import lang as user_lang, tr
 from .ui import EMO, EM_IDS, ClearState, IsAdmin, btn, e, edit, ikb, load_emojis
 from .user import stock_count
 
@@ -19,12 +20,14 @@ router.message.filter(IsAdmin())
 router.callback_query.filter(IsAdmin())
 
 SETTINGS = {"welcome_text": "Welcome text ({name} = username)", "welcome_photo": "Welcome photo",
-            "pay_rub": "RUB payment details", "pay_binance": "Binance Pay ID details (manual mode)",
-            "pay_bep20": "USDT BEP20 address (manual mode)", "rub_rate": "RUB rate (1 USDT = ? ₽)",
-            "support_url": "Support / Replacement link", "misc_text": "Misc screen text"}
+            "support_username": "Support username (e.g. @yourname)",
+            "pay_tron": "USDT TRON (TRC20) address / details", "pay_ton": "USDT TON address / details",
+            "pay_bep20": "USDT BEP20 address / details (manual mode)",
+            "support_url": "Support link (optional, instead of username)", "misc_text": "Misc screen text"}
 BACK = [btn("Back", "a_home", "back")]
 
 
+class ProdDesc(StatesGroup): text = State()
 class AddCat(StatesGroup): name = State()
 class AddProd(StatesGroup): name = State(); price = State()
 class AddStock(StatesGroup): data = State()
@@ -98,10 +101,38 @@ async def a_dcat(cb: CallbackQuery):
 # ---------- products ----------
 @router.callback_query(F.data == "a_prods")
 async def a_prods(cb: CallbackQuery):
-    rows = [[btn(f"🗑 {p['name']} ({p['price']})", f"a_dprod:{p['id']}"), btn("Emoji ✔" if p["emoji_id"] else "Emoji", f"a_pe:{p['id']}")]
-            for p in await d.fetch("SELECT * FROM products")]
+    rows = []
+    for p in await d.fetch("SELECT * FROM products"):
+        rows.append([btn(f"🗑 {p['name']} ({p['price']})", f"a_dprod:{p['id']}")])
+        rows.append([btn("Emoji ✔" if p["emoji_id"] else "Emoji", f"a_pe:{p['id']}"),
+                     btn("Description ✔" if p["description"] else "Description", f"a_pdesc:{p['id']}")])
     rows += [[btn("Add product", "a_aprod", "ok")], BACK]
     await edit(cb, "<b>Products</b> (🗑 = delete)", ikb(rows))
+
+
+@router.callback_query(F.data.startswith("a_pdesc:"))
+async def a_pdesc(cb: CallbackQuery, state: FSMContext):
+    pid = int(cb.data.split(":")[1])
+    p = await d.one("SELECT description FROM products WHERE id=?", pid)
+    await state.set_state(ProdDesc.text)
+    await state.update_data(pid=pid)
+    cur = html.escape((p["description"] or "")[:300]) if p else ""
+    await cb.message.answer(f"Current: <code>{cur or '-'}</code>\n\nSend the product description (text, bold/italic and "
+                            f"premium emojis are kept). Send <code>-</code> to remove it.")
+    await cb.answer()
+
+
+@router.message(ProdDesc.text)
+async def a_pdesc_s(m: Message, state: FSMContext):
+    pid = (await state.get_data())["pid"]
+    if not m.text:
+        return await m.answer("Send text.")
+    val = "" if m.text.strip() == "-" else (m.html_text or "")
+    if len(val) > 800:
+        return await m.answer("Too long (max 800 characters). Send a shorter one.")
+    await state.clear()
+    await d.run("UPDATE products SET description=? WHERE id=?", val, pid)
+    await m.answer("Description saved. /admin")
 
 
 @router.callback_query(F.data.startswith("a_dprod:"))
@@ -146,7 +177,7 @@ async def a_ap_p(m: Message, state: FSMContext):
     await state.set_state(Emo.wait)
     await state.update_data(key=f"prod:{pid}")
     await m.answer("Product added. Now send ONE premium emoji for it "
-                   "(or send <code>skip</code> to leave it without).\nThen add stock from /admin.")
+                   "(or send <code>skip</code> to leave it without).\nThen set a description from /admin → Products → Description, and add stock.")
 
 
 # ---------- stock ----------
@@ -210,7 +241,7 @@ async def a_bal_a(m: Message, state: FSMContext, bot: Bot):
     await d.run("UPDATE users SET balance=balance+?, topups=topups+? WHERE id=?", amt, max(amt, 0), uid)
     await m.answer("Done.")
     try:
-        await bot.send_message(uid, f"{e('money')} Balance updated: {amt:+.2f} USDT")
+        await bot.send_message(uid, f"{e('money')} " + tr(await user_lang(uid), "bal_upd", amt=f"{amt:+.2f}"))
     except Exception:
         pass
 
@@ -231,8 +262,9 @@ async def tp_decide(cb: CallbackQuery, bot: Bot, ok: bool):
     except Exception:
         pass
     try:
-        await bot.send_message(t["user_id"], f"{e('ok')} Top-up {t['amount']} USDT approved." if ok
-                               else "Top-up rejected. Contact support.")
+        lg = await user_lang(t["user_id"])
+        await bot.send_message(t["user_id"], f"{e('ok')} " + tr(lg, "tp_ok", amt=t["amount"]) if ok
+                               else tr(lg, "tp_no", amt=t["amount"]))
     except Exception:
         pass
 
@@ -263,8 +295,8 @@ async def a_pend(cb: CallbackQuery):
 async def a_paystat(cb: CallbackQuery):
     pend = {r[0]: r[1] for r in await d.fetch("SELECT method, COUNT(*) FROM invoices WHERE status='pending' GROUP BY method")}
     ok = lambda b: "✅ ON (auto)" if b else "❌ OFF (manual approval)"
-    txt = (f"<b>Payment status</b>\n\nBinance Pay: {ok(cfg.AUTO['binance'])}\nUSDT BEP20: {ok(cfg.AUTO['bep20'])}\n"
-           f"RUB: manual approval\n\nPending invoices: Binance {pend.get('binance', 0)} · BEP20 {pend.get('bep20', 0)}\n"
+    txt = (f"<b>Payment status</b>\n\nUSDT TRON: {ok(cfg.AUTO['tron'])}\nUSDT BEP20: {ok(cfg.AUTO['bep20'])}\n"
+           f"USDT TON: manual approval\n\nPending invoices: TRON {pend.get('tron', 0)} · BEP20 {pend.get('bep20', 0)}\n"
            f"Last BSC block: {await d.get('bsc_last', '-')}\nInvoice validity: {cfg.INVOICE_MINUTES} min · poll: {cfg.POLL_SECONDS}s")
     await edit(cb, txt, ikb([BACK]))
 

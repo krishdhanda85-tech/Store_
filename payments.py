@@ -1,12 +1,9 @@
-"""Auto top-ups: Binance Pay + USDT BEP20 (invoice with a unique amount, matched by a background poller)."""
+"""Auto top-ups: USDT TRON (TRC20) + USDT BEP20 (invoice with a unique amount, matched by a background poller)."""
 import asyncio
-import hashlib
-import hmac
 import html
 import logging
 import random
 import time
-from urllib.parse import urlencode
 
 import aiohttp
 from aiogram import Bot
@@ -14,13 +11,14 @@ from aiogram.types import Message
 
 from . import config as cfg
 from . import database as d
+from .i18n import lang as user_lang, tr
 from .ui import e, btn, ikb
 
 log = logging.getLogger("alpha1.pay")
 TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 
 
-async def create_invoice(m: Message, method, base):
+async def create_invoice(m: Message, method, base, lg="en"):
     async with d.LOCK:
         taken = {round(r[0], 3) for r in await d.fetch("SELECT amount FROM invoices WHERE method=? AND status='pending'", method)}
         amt = None
@@ -30,15 +28,13 @@ async def create_invoice(m: Message, method, base):
                 amt = c
                 break
         if amt is None:
-            return await m.answer("Server busy, try again in a minute.")
+            return await m.answer(tr(lg, "busy"))
         iid = await d.run("INSERT INTO invoices(user_id,method,base,amount,created) VALUES(?,?,?,?,?)",
                           m.from_user.id, method, base, amt, time.time())
-    where = (f"Binance Pay ID: <code>{html.escape(cfg.BINANCE_PAY_ID)}</code>" if method == "binance"
-             else f"USDT (BEP20 / BSC) address:\n<code>{html.escape(cfg.BEP20_WALLET)}</code>")
-    await m.answer(f"{e('money')} <b>Invoice #{iid}</b>\n\n{where}\n\nSend EXACTLY: <code>{amt:.3f}</code> USDT\n\n"
-                   f"Exact amount is required (it identifies your payment). Valid for {cfg.INVOICE_MINUTES} min. "
-                   f"Balance is credited automatically after payment.",
-                   reply_markup=ikb([[btn("Cancel invoice", f"inv_cancel:{iid}", "back")]]))
+    addr = cfg.TRON_WALLET if method == "tron" else cfg.BEP20_WALLET
+    where = f"{tr(lg, 'addr_tron' if method == 'tron' else 'addr_bep20')}\n<code>{html.escape(addr)}</code>"
+    await m.answer(f"{e('money')} " + tr(lg, "inv_text", id=iid, where=where, amt=f"{amt:.3f}", min=cfg.INVOICE_MINUTES),
+                   reply_markup=ikb([[btn(tr(lg, "b_cancel_inv"), f"inv_cancel:{iid}", "back")]]))
 
 
 async def match_invoice(method, amount, ts_ms=None):
@@ -60,7 +56,8 @@ async def credit_invoice(bot: Bot, inv, txid):
                            (inv["amount"], inv["amount"], inv["user_id"]))
         await d.db.commit()
     try:
-        await bot.send_message(inv["user_id"], f"{e('ok')} Payment received: <b>{inv['amount']:.3f} USDT</b> added to your balance.")
+        lg = await user_lang(inv["user_id"])
+        await bot.send_message(inv["user_id"], f"{e('ok')} " + tr(lg, "paid", amt=f"{inv['amount']:.3f}"))
     except Exception:
         pass
     for a in await d.all_admins():
@@ -102,30 +99,31 @@ async def poll_bep20(bot, session):
         await d.put("bsc_last", str(last))
 
 
-async def poll_binance(bot, session):
-    pending = (await d.one("SELECT COUNT(*) FROM invoices WHERE method='binance' AND status='pending'"))[0]
-    if not pending:
+async def poll_tron(bot, session):
+    rows = await d.fetch("SELECT created FROM invoices WHERE method='tron' AND status='pending'")
+    if not rows:
         return
-    now = int(time.time() * 1000)
-    qs = urlencode({"startTimestamp": now - 3600 * 1000, "endTimestamp": now, "limit": 100,
-                    "timestamp": now, "recvWindow": 10000})
-    sig = hmac.new(cfg.BINANCE_API_SECRET.encode(), qs.encode(), hashlib.sha256).hexdigest()
-    async with session.get(f"{cfg.BINANCE_BASE_URL}/sapi/v1/pay/transactions?{qs}&signature={sig}",
-                           headers={"X-MBX-APIKEY": cfg.BINANCE_API_KEY}, timeout=aiohttp.ClientTimeout(total=25)) as r:
+    since = int(min(r[0] for r in rows) * 1000) - 120000
+    headers = {"TRON-PRO-API-KEY": cfg.TRON_API_KEY} if cfg.TRON_API_KEY else {}
+    url = f"{cfg.TRON_API_URL}/v1/accounts/{cfg.TRON_WALLET}/transactions/trc20"
+    params = {"only_to": "true", "limit": 100, "contract_address": cfg.TRON_USDT,
+              "min_timestamp": since, "order_by": "block_timestamp,desc"}
+    async with session.get(url, params=params, headers=headers, timeout=aiohttp.ClientTimeout(total=25)) as r:
         j = await r.json(content_type=None)
-    if str(j.get("code")) != "000000":
-        log.warning("Binance pay API error: %s", j)
+    if not j.get("success", True) and not j.get("data"):
+        log.warning("TronGrid error: %s", j)
         return
     for t in j.get("data") or []:
         try:
-            amt = float(t["amount"])
-            if amt <= 0 or t.get("currency") != "USDT":
+            if t.get("to") != cfg.TRON_WALLET:
                 continue
-            inv = await match_invoice("binance", amt, int(t.get("transactionTime", 0)))
+            dec = int((t.get("token_info") or {}).get("decimals", 6))
+            amt = int(t["value"]) / 10 ** dec
+            inv = await match_invoice("tron", amt, int(t.get("block_timestamp", 0)))
             if inv:
-                await credit_invoice(bot, inv, "binance:" + str(t["transactionId"]))
+                await credit_invoice(bot, inv, "tron:" + str(t["transaction_id"]))
         except Exception:
-            log.exception("binance row")
+            log.exception("tron row")
 
 
 async def poller(bot: Bot):
@@ -134,10 +132,12 @@ async def poller(bot: Bot):
             try:
                 await d.run("UPDATE invoices SET status='expired' WHERE status='pending' AND created<?",
                             time.time() - cfg.INVOICE_MINUTES * 60)
-                if cfg.AUTO["bep20"]:
-                    await poll_bep20(bot, session)
-                if cfg.AUTO["binance"]:
-                    await poll_binance(bot, session)
             except Exception:
                 log.exception("poller")
+            for name, fn in (("bep20", poll_bep20), ("tron", poll_tron)):     # each method fails on its own
+                if cfg.AUTO[name]:
+                    try:
+                        await fn(bot, session)
+                    except Exception:
+                        log.exception("poller %s", name)
             await asyncio.sleep(cfg.POLL_SECONDS)

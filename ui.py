@@ -8,7 +8,7 @@ from . import database as d
 # slot name -> normal emoji (fallback). Admin can map each slot to a premium emoji from the bot.
 EMO = {"wave": "👋", "stock": "📦", "money": "💲", "stats": "📊", "profile": "👤", "catalog": "🗂",
        "misc": "⚙️", "cart": "🛒", "key": "🔑", "back": "❌", "ok": "✅", "wallet": "💰",
-       "rub": "💵", "binance": "🟡", "bep20": "💲"}
+       "tron": "🔴", "ton": "💎", "bep20": "🟡", "lang": "🌐"}
 EM_IDS = {}
 
 

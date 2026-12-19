@@ -9,6 +9,7 @@ from aiogram.types import CallbackQuery, Message
 
 from . import config as cfg
 from . import database as d
+from .i18n import LANGS, lang as user_lang, tr
 from .payments import create_invoice
 from .ui import ClearState, btn, e, edit, ikb, pe
 
@@ -16,17 +17,26 @@ router = Router()
 router.callback_query.middleware(ClearState())
 
 
-async def rate():
-    return float(await d.get("rub_rate", "85") or 85)
+async def support_link():
+    v = (await d.get("support_username") or await d.get("support_url") or "").strip()
+    if not v:
+        return ""
+    if v.lower().startswith(("http://", "https://", "tg://")):
+        return v
+    return "https://t.me/" + v.lstrip("@").replace("t.me/", "")
+
+
+METHODS = {"tron": "USDT TRON (TRC20)", "ton": "USDT TON", "bep20": "USDT BEP20"}
 
 
 # ---------------- screens ----------------
 async def send_main(msg: Message, user):
     name = f"@{user.username}" if user.username else html.escape(user.first_name or "")
-    default = f"Welcome to {cfg.BRAND}, {{name}}!\n\nSelect an action below:"
-    txt = f"{e('wave')} " + (await d.get("welcome_text", default)).replace("{name}", name)
-    rows = [[btn("Catalog", "catalog", "catalog"), btn("Profile", "profile", "profile")],
-            [btn("Misc", "misc", "misc")]]
+    lg = await user_lang(user.id)
+    default = tr(lg, "welcome", brand=cfg.BRAND, name="{name}")
+    txt = f"{e('wave')} " + (await d.get("welcome_text") or default).replace("{name}", name)
+    rows = [[btn(tr(lg, "b_catalog"), "catalog", "catalog"), btn(tr(lg, "b_profile"), "profile", "profile")],
+            [btn(tr(lg, "b_misc"), "misc", "misc")]]
     if await d.is_admin(user.id):
         rows.append([btn("Admin Panel", "a_home", "key")])
     photo = await d.get("welcome_photo")
@@ -36,49 +46,47 @@ async def send_main(msg: Message, user):
         await msg.answer(txt, reply_markup=ikb(rows))
 
 
-async def catalog_screen():
+async def catalog_screen(lg):
     rows = [[btn(c["name"], f"cat:{c['id']}", eid=c["emoji_id"])] for c in await d.fetch("SELECT * FROM categories ORDER BY id")]
-    rows.append([btn("Back", "home", "back")])
-    return "<b>Product Catalog</b>\nChoose a category:", ikb(rows)
+    rows.append([btn(tr(lg, "b_back"), "home", "back")])
+    return tr(lg, "cat_title"), ikb(rows)
 
 
 async def stock_count(pid):
     return (await d.one("SELECT COUNT(*) FROM stock WHERE product_id=? AND sold=0", pid))[0]
 
 
-async def products_screen(cid):
-    r = await rate()
+async def products_screen(cid, lg):
     rows = []
     for p in await d.fetch("SELECT * FROM products WHERE cat_id=? ORDER BY id", cid):
         n = await stock_count(p["id"])
-        label = f"{p['name']} | {p['price']:.2f} $ / {p['price'] * r:.0f} ₽" + ("" if n else " (Out of stock)")
+        label = f"{p['name']} | {p['price']:.2f} $" + ("" if n else tr(lg, "oos"))
         rows.append([btn(label, f"prod:{p['id']}", eid=p["emoji_id"])])
-    rows.append([btn("To Catalog", "catalog", "back")])
-    return "Choose a product:", ikb(rows)
+    rows.append([btn(tr(lg, "b_tocat"), "catalog", "back")])
+    return tr(lg, "choose_prod"), ikb(rows)
 
 
 async def profile_screen(uid, username):
+    lg = await user_lang(uid)
     u = await d.one("SELECT * FROM users WHERE id=?", uid)
-    r = await rate()
-    txt = (f"{e('profile')} <b>Your Profile</b>\n\n"
-           f"Username: @{html.escape(username or '-')}\n"
-           f"Balance: {u['balance']:.2f} {e('money')} / {u['balance'] * r:.0f} ₽\n\n"
-           f"{e('stats')} <b>All-time stats</b>\n"
-           f"Top-ups · {u['topups']:.2f} USDT\nFulfilled orders · {u['orders']}\n"
-           f"Items purchased · {u['items']}\nPurchase total · {u['spent']:.2f} USDT\n"
-           f"Refunds to balance · {u['refunds']:.2f} USDT")
-    rows = [[btn("Top up balance", "topup", "money")], [btn("My purchases", "mypur", "catalog")]]
-    sup = await d.get("support_url")
+    txt = (f"{e('profile')} <b>{tr(lg, 'profile_t')}</b>\n\n"
+           f"{tr(lg, 'p_username')}: @{html.escape(username or '-')}\n"
+           f"{tr(lg, 'p_balance')}: {u['balance']:.2f} {e('money')}\n\n"
+           f"{e('stats')} <b>{tr(lg, 'p_stats')}</b>\n"
+           f"{tr(lg, 'p_topups')} · {u['topups']:.2f} USDT\n{tr(lg, 'p_orders')} · {u['orders']}\n"
+           f"{tr(lg, 'p_items')} · {u['items']}\n{tr(lg, 'p_spent')} · {u['spent']:.2f} USDT\n"
+           f"{tr(lg, 'p_refunds')} · {u['refunds']:.2f} USDT")
+    rows = [[btn(tr(lg, "b_topup"), "topup", "money")], [btn(tr(lg, "b_mypur"), "mypur", "catalog")]]
+    sup = await support_link()
     if sup:
-        rows.append([btn("Replacement", url=sup)])
-    rows.append([btn("Back", "home", "back")])
+        rows.append([btn(tr(lg, "b_repl"), url=sup)])
+    rows.append([btn(tr(lg, "b_back"), "home", "back")])
     return txt, ikb(rows)
 
 
-def topup_screen():
-    return "Choose payment method:", ikb([
-        [btn("Pay in RUB", "tpm:rub", "rub")], [btn("Binance Pay ID", "tpm:binance", "binance")],
-        [btn("USDT BEP20", "tpm:bep20", "bep20")], [btn("Back", "profile", "back")]])
+def topup_screen(lg):
+    rows = [[btn(label, f"tpm:{k}", k)] for k, label in METHODS.items()]
+    return tr(lg, "choose_method"), ikb(rows + [[btn(tr(lg, "b_back"), "profile", "back")]])
 
 
 # ---------------- commands ----------------
@@ -91,12 +99,12 @@ async def h_start(m: Message, state: FSMContext):
 @router.message(Command("cancel"))
 async def h_cancel(m: Message, state: FSMContext):
     await state.clear()
-    await m.answer("Cancelled.")
+    await m.answer(tr(await user_lang(m.from_user.id), "cancelled"))
 
 
 @router.message(Command("products"))
 async def h_products(m: Message):
-    t, k = await catalog_screen()
+    t, k = await catalog_screen(await user_lang(m.from_user.id))
     await m.answer(t, reply_markup=k)
 
 
@@ -108,7 +116,7 @@ async def h_profile(m: Message):
 
 @router.message(Command("deposit"))
 async def h_deposit(m: Message):
-    t, k = topup_screen()
+    t, k = topup_screen(await user_lang(m.from_user.id))
     await m.answer(t, reply_markup=k)
 
 
@@ -125,45 +133,47 @@ async def c_home(cb: CallbackQuery):
 
 @router.callback_query(F.data == "catalog")
 async def c_catalog(cb: CallbackQuery):
-    t, k = await catalog_screen()
+    t, k = await catalog_screen(await user_lang(cb.from_user.id))
     await edit(cb, t, k)
 
 
 @router.callback_query(F.data.startswith("cat:"))
 async def c_cat(cb: CallbackQuery):
-    t, k = await products_screen(int(cb.data[4:]))
+    t, k = await products_screen(int(cb.data[4:]), await user_lang(cb.from_user.id))
     await edit(cb, t, k)
 
 
 @router.callback_query(F.data.startswith("prod:"))
 async def c_prod(cb: CallbackQuery):
+    lg = await user_lang(cb.from_user.id)
     p = await d.one("SELECT * FROM products WHERE id=?", int(cb.data[5:]))
     if not p:
-        return await cb.answer("Not found", show_alert=True)
+        return await cb.answer(tr(lg, "not_found"), show_alert=True)
     n = await stock_count(p["id"])
-    r = await rate()
-    txt = (f"{pe(p['emoji_id'])}<b>{html.escape(p['name'])}</b>\n{e('stock')} In stock: {n}\n"
-           f"{e('money')} Price: {p['price']:.2f} / {p['price'] * r:.0f} ₽")
+    desc = f"\n{p['description']}\n" if p["description"] else ""
+    txt = (f"{pe(p['emoji_id'])}<b>{html.escape(p['name'])}</b>\n{desc}\n{e('stock')} {tr(lg, 'in_stock')}: {n}\n"
+           f"{e('money')} {tr(lg, 'price')}: {p['price']:.2f}")
     rows = []
     if n:
-        rows.append([btn("Buy now", f"buy:{p['id']}", "cart")])
-    rows.append([btn("Back", f"cat:{p['cat_id']}", "back")])
+        rows.append([btn(tr(lg, "b_buy"), f"buy:{p['id']}", "cart")])
+    rows.append([btn(tr(lg, "b_back"), f"cat:{p['cat_id']}", "back")])
     await edit(cb, txt, ikb(rows))
 
 
 @router.callback_query(F.data.startswith("buy:"))
 async def c_buy(cb: CallbackQuery):
     pid, uid = int(cb.data[4:]), cb.from_user.id
+    lg = await user_lang(uid)
     async with d.LOCK:
         p = await d.one("SELECT * FROM products WHERE id=?", pid)
         u = await d.one("SELECT * FROM users WHERE id=?", uid)
         if not p:
-            return await cb.answer("Product not found", show_alert=True)
+            return await cb.answer(tr(lg, "not_found"), show_alert=True)
         s = await d.one("SELECT * FROM stock WHERE product_id=? AND sold=0 ORDER BY id LIMIT 1", pid)
         if not s:
-            return await cb.answer("Out of stock", show_alert=True)
+            return await cb.answer(tr(lg, "oos_alert"), show_alert=True)
         if u["balance"] < p["price"] - 1e-9:
-            return await cb.answer("Not enough balance. Top up from Profile.", show_alert=True)
+            return await cb.answer(tr(lg, "no_bal"), show_alert=True)
         await d.db.execute("UPDATE stock SET sold=1 WHERE id=?", (s["id"],))
         await d.db.execute("UPDATE users SET balance=balance-?, orders=orders+1, items=items+1, spent=spent+? WHERE id=?",
                            (p["price"], p["price"], uid))
@@ -171,7 +181,7 @@ async def c_buy(cb: CallbackQuery):
                            (uid, p["name"], p["price"], s["data"]))
         await d.db.commit()
     await cb.answer()
-    await cb.message.answer(f"{e('ok')} <b>Purchase successful</b>\n{html.escape(p['name'])}\n\n"
+    await cb.message.answer(f"{e('ok')} <b>{tr(lg, 'buy_ok')}</b>\n{html.escape(p['name'])}\n\n"
                             f"<code>{html.escape(s['data'])}</code>")
 
 
@@ -183,21 +193,47 @@ async def c_profile(cb: CallbackQuery):
 
 @router.callback_query(F.data == "mypur")
 async def c_mypur(cb: CallbackQuery):
+    lg = await user_lang(cb.from_user.id)
     rows = await d.fetch("SELECT * FROM purchases WHERE user_id=? ORDER BY id DESC LIMIT 10", cb.from_user.id)
-    txt = f"{e('catalog')} <b>My purchases</b>\n\n"
+    txt = f"{e('catalog')} <b>{tr(lg, 'b_mypur')}</b>\n\n"
     txt += "\n\n".join(f"• {html.escape(r['product_name'])} · {r['price']:.2f} USDT\n<code>{html.escape(r['data'])}</code>"
-                       for r in rows) if rows else "<i>No purchases</i>"
-    await edit(cb, txt, ikb([[btn("Back", "profile", "back")]]))
+                       for r in rows) if rows else f"<i>{tr(lg, 'no_pur')}</i>"
+    await edit(cb, txt, ikb([[btn(tr(lg, "b_back"), "profile", "back")]]))
+
+
+async def misc_screen(lg):
+    rows = []
+    sup = await support_link()
+    if sup:
+        rows.append([btn(tr(lg, "b_support"), url=sup, key="misc")])
+    rows.append([btn(tr(lg, "b_lang"), "lang", "lang")])
+    rows.append([btn(tr(lg, "b_back"), "home", "back")])
+    return (await d.get("misc_text") or tr(lg, "misc_default")), ikb(rows)
 
 
 @router.callback_query(F.data == "misc")
 async def c_misc(cb: CallbackQuery):
-    rows = []
-    sup = await d.get("support_url")
-    if sup:
-        rows.append([btn("Support", url=sup, key="misc")])
-    rows.append([btn("Back", "home", "back")])
-    await edit(cb, await d.get("misc_text", "Contact the admin for support."), ikb(rows))
+    t, k = await misc_screen(await user_lang(cb.from_user.id))
+    await edit(cb, t, k)
+
+
+@router.callback_query(F.data == "lang")
+async def c_lang(cb: CallbackQuery):
+    lg = await user_lang(cb.from_user.id)
+    rows = [[btn(("✅ " if k == lg else "") + name, f"setlang:{k}")] for k, name in LANGS.items()]
+    rows.append([btn(tr(lg, "b_back"), "misc", "back")])
+    await edit(cb, tr(lg, "choose_lang"), ikb(rows))
+
+
+@router.callback_query(F.data.startswith("setlang:"))
+async def c_setlang(cb: CallbackQuery):
+    k = cb.data.split(":")[1]
+    if k not in LANGS:
+        return await cb.answer()
+    await d.run("UPDATE users SET lang=? WHERE id=?", k, cb.from_user.id)
+    await cb.answer(tr(k, "lang_saved"))
+    t, kb = await misc_screen(k)
+    await edit(cb, t, kb)
 
 
 # ---------------- top-up flow ----------------
@@ -208,39 +244,43 @@ class Topup(StatesGroup):
 
 @router.callback_query(F.data == "topup")
 async def c_topup(cb: CallbackQuery):
-    t, k = topup_screen()
+    t, k = topup_screen(await user_lang(cb.from_user.id))
     await edit(cb, t, k)
 
 
 @router.callback_query(F.data.startswith("tpm:"))
 async def c_tpm(cb: CallbackQuery, state: FSMContext):
     m = cb.data[4:]
+    if m not in METHODS:
+        return await cb.answer()
+    lg = await user_lang(cb.from_user.id)
     await state.set_state(Topup.amount)
     await state.update_data(method=m)
     if cfg.AUTO.get(m):
-        await cb.message.answer(f"Send the amount in <b>USDT</b> to top up (min {cfg.MIN_TOPUP:g}) or /cancel:")
+        await cb.message.answer(tr(lg, "amt_auto", min=f"{cfg.MIN_TOPUP:g}"))
     else:
-        info = await d.get(f"pay_{m}", "Payment details not set by admin yet.")
-        await cb.message.answer(f"{info}\n\nSend the amount in <b>USDT</b> you will pay (or /cancel):")
+        info = await d.get(f"pay_{m}") or tr(lg, "no_details")
+        await cb.message.answer(f"{info}\n\n{tr(lg, 'amt_manual')}")
     await cb.answer()
 
 
 @router.message(Topup.amount)
 async def s_amount(m: Message, state: FSMContext):
+    lg = await user_lang(m.from_user.id)
     try:
         amt = float((m.text or "").replace(",", "."))
         assert amt > 0
     except Exception:
-        return await m.answer("Send a valid number, e.g. 5 or 10.5")
+        return await m.answer(tr(lg, "bad_num"))
     data = await state.get_data()
     if cfg.AUTO.get(data["method"]):
         if amt < cfg.MIN_TOPUP:
-            return await m.answer(f"Minimum is {cfg.MIN_TOPUP:g} USDT")
+            return await m.answer(tr(lg, "min_is", min=f"{cfg.MIN_TOPUP:g}"))
         await state.clear()
-        return await create_invoice(m, data["method"], amt)
+        return await create_invoice(m, data["method"], amt, lg)
     await state.update_data(amount=amt)
     await state.set_state(Topup.proof)
-    await m.answer("Now send payment proof: TXID / order ID / screenshot.")
+    await m.answer(tr(lg, "send_proof"))
 
 
 @router.message(Topup.proof)
@@ -250,7 +290,7 @@ async def s_proof(m: Message, state: FSMContext, bot: Bot):
     proof = m.text or (f"photo:{m.photo[-1].file_id}" if m.photo else "attachment")
     tid = await d.run("INSERT INTO topups(user_id,amount,method,proof) VALUES(?,?,?,?)",
                       m.from_user.id, data["amount"], data["method"], proof)
-    await m.answer("Request sent. Admin will verify and credit your balance.")
+    await m.answer(tr(await user_lang(m.from_user.id), "req_sent"))
     for a in await d.all_admins():
         try:
             await m.copy_to(a)
@@ -265,8 +305,9 @@ async def s_proof(m: Message, state: FSMContext, bot: Bot):
 async def c_inv_cancel(cb: CallbackQuery):
     await d.run("UPDATE invoices SET status='cancelled' WHERE id=? AND user_id=? AND status='pending'",
                 int(cb.data.split(":")[1]), cb.from_user.id)
-    await cb.answer("Cancelled")
+    lg = await user_lang(cb.from_user.id)
+    await cb.answer(tr(lg, "cancelled"))
     try:
-        await cb.message.edit_text("Invoice cancelled.")
+        await cb.message.edit_text(tr(lg, "inv_cancelled"))
     except Exception:
         pass

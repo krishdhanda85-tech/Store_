@@ -29,6 +29,12 @@ async def init():
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA journal_mode=WAL")
     await db.executescript(SCHEMA)
+    cols = [r[1] for r in await (await db.execute("PRAGMA table_info(products)")).fetchall()]
+    ucols = [r[1] for r in await (await db.execute("PRAGMA table_info(users)")).fetchall()]
+    if "lang" not in ucols:
+        await db.execute("ALTER TABLE users ADD COLUMN lang TEXT DEFAULT ''")
+    if "description" not in cols:
+        await db.execute("ALTER TABLE products ADD COLUMN description TEXT DEFAULT ''")
     await db.commit()
 
 
