@@ -1,5 +1,6 @@
 """Customer side: menu, catalog, buying, profile/wallet, top-up flow."""
 import html
+import math
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
@@ -10,7 +11,7 @@ from aiogram.types import CallbackQuery, Message
 from . import config as cfg
 from . import database as d
 from .i18n import LANGS, lang as user_lang, tr
-from .payments import create_invoice
+from .payments import create_invoice, purchase_text
 from .ui import ClearState, btn, e, edit, ikb, pe
 
 router = Router()
@@ -164,25 +165,41 @@ async def c_prod(cb: CallbackQuery):
 async def c_buy(cb: CallbackQuery):
     pid, uid = int(cb.data[4:]), cb.from_user.id
     lg = await user_lang(uid)
-    async with d.LOCK:
-        p = await d.one("SELECT * FROM products WHERE id=?", pid)
-        u = await d.one("SELECT * FROM users WHERE id=?", uid)
-        if not p:
-            return await cb.answer(tr(lg, "not_found"), show_alert=True)
-        s = await d.one("SELECT * FROM stock WHERE product_id=? AND sold=0 ORDER BY id LIMIT 1", pid)
-        if not s:
-            return await cb.answer(tr(lg, "oos_alert"), show_alert=True)
-        if u["balance"] < p["price"] - 1e-9:
-            return await cb.answer(tr(lg, "no_bal"), show_alert=True)
-        await d.db.execute("UPDATE stock SET sold=1 WHERE id=?", (s["id"],))
-        await d.db.execute("UPDATE users SET balance=balance-?, orders=orders+1, items=items+1, spent=spent+? WHERE id=?",
-                           (p["price"], p["price"], uid))
-        await d.db.execute("INSERT INTO purchases(user_id,product_name,price,data) VALUES(?,?,?,?)",
-                           (uid, p["name"], p["price"], s["data"]))
-        await d.db.commit()
+    st, p, s, u = await d.purchase(uid, pid)
+    if st == "nop":
+        return await cb.answer(tr(lg, "not_found"), show_alert=True)
+    if st == "nostock":
+        return await cb.answer(tr(lg, "oos_alert"), show_alert=True)
+    if st == "nobal":                                   # no balance -> offer direct payment on a chain
+        need = math.ceil((p["price"] - u["balance"]) * 100 - 1e-9) / 100
+        rows = [[btn(label, f"dpay:{pid}:{k}", k)] for k, label in METHODS.items()]
+        rows.append([btn(tr(lg, "b_back"), f"prod:{pid}", "back")])
+        await cb.answer()
+        return await edit(cb, tr(lg, "need_more", price=f"{p['price']:.2f}", bal=f"{u['balance']:.2f}", need=f"{need:.2f}"),
+                          ikb(rows))
     await cb.answer()
-    await cb.message.answer(f"{e('ok')} <b>{tr(lg, 'buy_ok')}</b>\n{html.escape(p['name'])}\n\n"
-                            f"<code>{html.escape(s['data'])}</code>")
+    await cb.message.answer(purchase_text(lg, p, s))
+
+
+@router.callback_query(F.data.startswith("dpay:"))
+async def c_dpay(cb: CallbackQuery, state: FSMContext):
+    _, pid, m = cb.data.split(":")
+    pid, uid = int(pid), cb.from_user.id
+    lg = await user_lang(uid)
+    p = await d.one("SELECT * FROM products WHERE id=?", pid)
+    u = await d.one("SELECT * FROM users WHERE id=?", uid)
+    if m not in METHODS or not p:
+        return await cb.answer(tr(lg, "not_found"), show_alert=True)
+    if not await stock_count(pid):
+        return await cb.answer(tr(lg, "oos_alert"), show_alert=True)
+    need = max(math.ceil((p["price"] - u["balance"]) * 100 - 1e-9) / 100, 0.01)
+    await cb.answer()
+    if cfg.AUTO.get(m):                                 # auto chain: invoice now, product delivered on payment
+        return await create_invoice(cb.message, m, max(need, cfg.MIN_TOPUP), lg, uid=uid, pid=pid)
+    info = await d.get(f"pay_{m}") or tr(lg, "no_details")      # manual chain: admin approves the proof
+    await state.set_state(Topup.proof)
+    await state.update_data(method=m, amount=need)
+    await cb.message.answer(f"{info}\n\n" + tr(lg, "manual_direct", need=f"{need:.2f}"))
 
 
 @router.callback_query(F.data == "profile")

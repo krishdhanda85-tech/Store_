@@ -96,6 +96,26 @@ T = {
            "vi": "Yêu cầu nạp {amt} USDT đã được duyệt.", "zh": "充值 {amt} USDT 已通过。"},
  "tp_no": {"en": "Top-up {amt} USDT rejected.", "ru": "Пополнение {amt} USDT отклонено.",
            "vi": "Yêu cầu nạp {amt} USDT đã bị từ chối.", "zh": "充值 {amt} USDT 已被拒绝。"},
+ "need_more": {
+  "en": "Not enough balance.\nPrice: <b>{price}</b> USDT · Your balance: <b>{bal}</b> USDT\nTo pay: <b>{need}</b> USDT\n\nChoose a chain to pay directly:",
+  "ru": "Недостаточно средств.\nЦена: <b>{price}</b> USDT · Ваш баланс: <b>{bal}</b> USDT\nК оплате: <b>{need}</b> USDT\n\nВыберите сеть для прямой оплаты:",
+  "vi": "Số dư không đủ.\nGiá: <b>{price}</b> USDT · Số dư của bạn: <b>{bal}</b> USDT\nCần thanh toán: <b>{need}</b> USDT\n\nChọn mạng để thanh toán trực tiếp:",
+  "zh": "余额不足。\n价格：<b>{price}</b> USDT · 您的余额：<b>{bal}</b> USDT\n需支付：<b>{need}</b> USDT\n\n请选择链进行直接支付："},
+ "inv_product": {
+  "en": "\n\nThe product <b>{name}</b> will be delivered automatically after payment.",
+  "ru": "\n\nТовар <b>{name}</b> будет выдан автоматически после оплаты.",
+  "vi": "\n\nSản phẩm <b>{name}</b> sẽ được giao tự động sau khi thanh toán.",
+  "zh": "\n\n付款后将自动发货：<b>{name}</b>。"},
+ "manual_direct": {
+  "en": "Pay exactly <b>{need}</b> USDT, then send payment proof: TXID / order ID / screenshot.",
+  "ru": "Оплатите ровно <b>{need}</b> USDT, затем отправьте подтверждение: TXID / номер заказа / скриншот.",
+  "vi": "Hãy thanh toán chính xác <b>{need}</b> USDT, sau đó gửi bằng chứng: TXID / mã đơn / ảnh chụp màn hình.",
+  "zh": "请精确支付 <b>{need}</b> USDT，然后发送付款凭证：TXID / 订单号 / 截图。"},
+ "pay_no_stock": {
+  "en": "The product just went out of stock. Your payment is safe on your balance.",
+  "ru": "Товар только что закончился. Ваш платёж сохранён на балансе.",
+  "vi": "Sản phẩm vừa hết hàng. Khoản thanh toán của bạn đã nằm trong số dư.",
+  "zh": "该商品刚刚售罄，您的付款已保存在余额中。"},
  "addr_bep20": {"en": "USDT (BEP20 / BSC) address:", "ru": "Адрес USDT (BEP20 / BSC):",
                 "vi": "Địa chỉ USDT (BEP20 / BSC):", "zh": "USDT (BEP20 / BSC) 地址："},
  "addr_tron": {"en": "USDT (TRC20 / TRON) address:", "ru": "Адрес USDT (TRC20 / TRON):",

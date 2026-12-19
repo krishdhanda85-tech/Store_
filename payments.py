@@ -18,7 +18,8 @@ log = logging.getLogger("alpha1.pay")
 TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 
 
-async def create_invoice(m: Message, method, base, lg="en"):
+async def create_invoice(m: Message, method, base, lg="en", uid=None, pid=0):
+    uid = uid or m.from_user.id
     async with d.LOCK:
         taken = {round(r[0], 3) for r in await d.fetch("SELECT amount FROM invoices WHERE method=? AND status='pending'", method)}
         amt = None
@@ -29,11 +30,15 @@ async def create_invoice(m: Message, method, base, lg="en"):
                 break
         if amt is None:
             return await m.answer(tr(lg, "busy"))
-        iid = await d.run("INSERT INTO invoices(user_id,method,base,amount,created) VALUES(?,?,?,?,?)",
-                          m.from_user.id, method, base, amt, time.time())
+        iid = await d.run("INSERT INTO invoices(user_id,method,base,amount,created,product_id) VALUES(?,?,?,?,?,?)",
+                          uid, method, base, amt, time.time(), pid)
     addr = cfg.TRON_WALLET if method == "tron" else cfg.BEP20_WALLET
     where = f"{tr(lg, 'addr_tron' if method == 'tron' else 'addr_bep20')}\n<code>{html.escape(addr)}</code>"
-    await m.answer(f"{e('money')} " + tr(lg, "inv_text", id=iid, where=where, amt=f"{amt:.3f}", min=cfg.INVOICE_MINUTES),
+    extra = ""
+    if pid:
+        pr = await d.one("SELECT name FROM products WHERE id=?", pid)
+        extra = tr(lg, "inv_product", name=html.escape(pr["name"])) if pr else ""
+    await m.answer(f"{e('money')} " + tr(lg, "inv_text", id=iid, where=where, amt=f"{amt:.3f}", min=cfg.INVOICE_MINUTES) + extra,
                    reply_markup=ikb([[btn(tr(lg, "b_cancel_inv"), f"inv_cancel:{iid}", "back")]]))
 
 
@@ -43,6 +48,23 @@ async def match_invoice(method, amount, ts_ms=None):
             if ts_ms is None or ts_ms >= inv["created"] * 1000 - 120000:
                 return inv
     return None
+
+
+def purchase_text(lg, p, s):
+    return f"{e('ok')} <b>{tr(lg, 'buy_ok')}</b>\n{html.escape(p['name'])}\n\n<code>{html.escape(s['data'])}</code>"
+
+
+async def deliver(bot: Bot, uid, pid):
+    """Direct payment: after the invoice is credited, buy the product for the customer."""
+    try:
+        lg = await user_lang(uid)
+        st, p, s, _u = await d.purchase(uid, pid)
+        if st == "ok":
+            await bot.send_message(uid, purchase_text(lg, p, s))
+        elif st == "nostock":
+            await bot.send_message(uid, tr(lg, "pay_no_stock"))
+    except Exception:
+        log.exception("direct payment delivery")
 
 
 async def credit_invoice(bot: Bot, inv, txid):
@@ -60,6 +82,8 @@ async def credit_invoice(bot: Bot, inv, txid):
         await bot.send_message(inv["user_id"], f"{e('ok')} " + tr(lg, "paid", amt=f"{inv['amount']:.3f}"))
     except Exception:
         pass
+    if inv["product_id"]:
+        await deliver(bot, inv["user_id"], inv["product_id"])
     for a in await d.all_admins():
         try:
             await bot.send_message(a, f"{e('ok')} Auto top-up #{inv['id']} · user <code>{inv['user_id']}</code> · "
