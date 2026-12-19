@@ -11,7 +11,7 @@ from aiogram.types import CallbackQuery, Message
 from . import config as cfg
 from . import database as d
 from .i18n import LANGS, lang as user_lang, tr
-from .payments import create_invoice, purchase_text
+from .payments import create_invoice, send_purchase
 from .ui import ClearState, btn, e, edit, ikb, pe
 
 router = Router()
@@ -27,6 +27,7 @@ async def support_link():
     return "https://t.me/" + v.lstrip("@").replace("t.me/", "")
 
 
+MAX_QTY = 100
 METHODS = {"tron": "USDT TRON (TRC20)", "ton": "USDT TON", "bep20": "USDT BEP20"}
 
 
@@ -161,41 +162,99 @@ async def c_prod(cb: CallbackQuery):
     await edit(cb, txt, ikb(rows))
 
 
+class Qty(StatesGroup):
+    amount = State()
+
+
+async def buy_now(bot, uid, pid, qty, cb=None, msg=None):
+    """Buy qty items; with too little balance offer direct payment on a chain."""
+    lg = await user_lang(uid)
+    reply = (lambda t, k=None: edit(cb, t, k)) if cb else (lambda t, k=None: msg.answer(t, reply_markup=k))
+    st, p, rows, u = await d.purchase(uid, pid, qty)
+    if st == "nop":
+        return await reply(tr(lg, "not_found"))
+    if st == "nostock":
+        return await reply(tr(lg, "only_n", n=len(rows)) if rows else tr(lg, "oos_alert"))
+    if st == "nobal":
+        total = p["price"] * qty
+        need = math.ceil((total - u["balance"]) * 100 - 1e-9) / 100
+        kb = [[btn(label, f"dpay:{pid}:{qty}:{k}", k)] for k, label in METHODS.items()]
+        kb.append([btn(tr(lg, "b_back"), f"prod:{pid}", "back")])
+        return await reply(tr(lg, "need_more", qty=qty, name=html.escape(p["name"]), price=f"{total:.2f}",
+                              bal=f"{u['balance']:.2f}", need=f"{need:.2f}"), ikb(kb))
+    await send_purchase(bot, uid, lg, p, rows)
+
+
 @router.callback_query(F.data.startswith("buy:"))
 async def c_buy(cb: CallbackQuery):
     pid, uid = int(cb.data[4:]), cb.from_user.id
     lg = await user_lang(uid)
-    st, p, s, u = await d.purchase(uid, pid)
-    if st == "nop":
+    p = await d.one("SELECT * FROM products WHERE id=?", pid)
+    if not p:
         return await cb.answer(tr(lg, "not_found"), show_alert=True)
-    if st == "nostock":
+    n = await stock_count(pid)
+    if n <= 0:
         return await cb.answer(tr(lg, "oos_alert"), show_alert=True)
-    if st == "nobal":                                   # no balance -> offer direct payment on a chain
-        need = math.ceil((p["price"] - u["balance"]) * 100 - 1e-9) / 100
-        rows = [[btn(label, f"dpay:{pid}:{k}", k)] for k, label in METHODS.items()]
-        rows.append([btn(tr(lg, "b_back"), f"prod:{pid}", "back")])
-        await cb.answer()
-        return await edit(cb, tr(lg, "need_more", price=f"{p['price']:.2f}", bal=f"{u['balance']:.2f}", need=f"{need:.2f}"),
-                          ikb(rows))
     await cb.answer()
-    await cb.message.answer(purchase_text(lg, p, s))
+    if n == 1:
+        return await buy_now(cb.bot, uid, pid, 1, cb=cb)
+    top = min(n, MAX_QTY)
+    quick = [q for q in (1, 2, 5, 10, 25) if q <= top]
+    rows = [[btn(f"{q}", f"qty:{pid}:{q}") for q in quick[i:i + 3]] for i in range(0, len(quick), 3)]
+    rows.append([btn(tr(lg, "b_custom"), f"qtyc:{pid}")])
+    rows.append([btn(tr(lg, "b_back"), f"prod:{pid}", "back")])
+    await edit(cb, tr(lg, "qty_title", name=html.escape(p["name"]), price=f"{p['price']:.2f}", n=n), ikb(rows))
+
+
+@router.callback_query(F.data.startswith("qty:"))
+async def c_qty(cb: CallbackQuery):
+    _, pid, q = cb.data.split(":")
+    await cb.answer()
+    await buy_now(cb.bot, cb.from_user.id, int(pid), int(q), cb=cb)
+
+
+@router.callback_query(F.data.startswith("qtyc:"))
+async def c_qtyc(cb: CallbackQuery, state: FSMContext):
+    pid = int(cb.data.split(":")[1])
+    lg = await user_lang(cb.from_user.id)
+    n = min(await stock_count(pid), MAX_QTY)
+    if n <= 0:
+        return await cb.answer(tr(lg, "oos_alert"), show_alert=True)
+    await state.set_state(Qty.amount)
+    await state.update_data(pid=pid, max=n)
+    await cb.message.answer(tr(lg, "ask_qty", max=n))
+    await cb.answer()
+
+
+@router.message(Qty.amount)
+async def s_qty(m: Message, state: FSMContext):
+    data = await state.get_data()
+    lg = await user_lang(m.from_user.id)
+    try:
+        q = int((m.text or "").strip())
+        assert 1 <= q <= data["max"]
+    except Exception:
+        return await m.answer(tr(lg, "bad_qty", max=data["max"]))
+    await state.clear()
+    await buy_now(m.bot, m.from_user.id, data["pid"], q, msg=m)
 
 
 @router.callback_query(F.data.startswith("dpay:"))
 async def c_dpay(cb: CallbackQuery, state: FSMContext):
-    _, pid, m = cb.data.split(":")
-    pid, uid = int(pid), cb.from_user.id
+    _, pid, qty, m = cb.data.split(":")
+    pid, qty, uid = int(pid), int(qty), cb.from_user.id
     lg = await user_lang(uid)
     p = await d.one("SELECT * FROM products WHERE id=?", pid)
     u = await d.one("SELECT * FROM users WHERE id=?", uid)
-    if m not in METHODS or not p:
+    if m not in METHODS or not p or qty < 1:
         return await cb.answer(tr(lg, "not_found"), show_alert=True)
-    if not await stock_count(pid):
-        return await cb.answer(tr(lg, "oos_alert"), show_alert=True)
-    need = max(math.ceil((p["price"] - u["balance"]) * 100 - 1e-9) / 100, 0.01)
+    n = await stock_count(pid)
+    if n < qty:
+        return await cb.answer(tr(lg, "only_n", n=n) if n else tr(lg, "oos_alert"), show_alert=True)
+    need = max(math.ceil((p["price"] * qty - u["balance"]) * 100 - 1e-9) / 100, 0.01)
     await cb.answer()
     if cfg.AUTO.get(m):                                 # auto chain: invoice now, product delivered on payment
-        return await create_invoice(cb.message, m, max(need, cfg.MIN_TOPUP), lg, uid=uid, pid=pid)
+        return await create_invoice(cb.message, m, max(need, cfg.MIN_TOPUP), lg, uid=uid, pid=pid, qty=qty)
     info = await d.get(f"pay_{m}") or tr(lg, "no_details")      # manual chain: admin approves the proof
     await state.set_state(Topup.proof)
     await state.update_data(method=m, amount=need)

@@ -127,6 +127,9 @@ async def a_pdesc_s(m: Message, state: FSMContext):
     pid = (await state.get_data())["pid"]
     if not m.text:
         return await m.answer("Send text.")
+    if m.text.strip().lower() == "skip":
+        await state.clear()
+        return await m.answer("Skipped. Add stock from /admin → Add stock.")
     val = "" if m.text.strip() == "-" else (m.html_text or "")
     if len(val) > 800:
         return await m.answer("Too long (max 800 characters). Send a shorter one.")
@@ -175,9 +178,9 @@ async def a_ap_p(m: Message, state: FSMContext):
     await state.clear()
     pid = await d.run("INSERT INTO products(cat_id,name,price) VALUES(?,?,?)", data["cat"], data["name"], price)
     await state.set_state(Emo.wait)
-    await state.update_data(key=f"prod:{pid}")
-    await m.answer("Product added. Now send ONE premium emoji for it "
-                   "(or send <code>skip</code> to leave it without).\nThen set a description from /admin → Products → Description, and add stock.")
+    await state.update_data(key=f"prod:{pid}", newprod=True)
+    await m.answer("Product added. Step 1/2: send ONE premium emoji for it "
+                   "(or send <code>skip</code> to leave it without).")
 
 
 # ---------- stock ----------
@@ -382,12 +385,22 @@ async def a_item_emoji(cb: CallbackQuery, state: FSMContext):
     await cb.answer()
 
 
+async def ask_desc(m: Message, state: FSMContext, pid):
+    await state.set_state(ProdDesc.text)
+    await state.update_data(pid=pid, newprod=True)
+    await m.answer("Step 2/2: send the product description (bold/italic and premium emojis are kept) "
+                   "or <code>skip</code>.\nThen add stock from /admin → Add stock.")
+
+
 @router.message(Emo.wait)
 async def a_ev_s(m: Message, state: FSMContext):
-    k = (await state.get_data())["key"]
+    data = await state.get_data()
+    k, newprod = data["key"], data.get("newprod")
     ents = [x for x in (m.entities or []) if x.type == "custom_emoji"]
     if (m.text or "").strip().lower() == "skip":
         await state.clear()
+        if newprod:
+            return await ask_desc(m, state, int(k.split(":")[1]))
         return await m.answer("Skipped. /admin")
     reset = (m.text or "").strip().lower() == "reset"
     if not reset and not ents:
@@ -397,6 +410,8 @@ async def a_ev_s(m: Message, state: FSMContext):
         tbl = "categories" if k.startswith("cat:") else "products"
         await d.run(f"UPDATE {tbl} SET emoji_id=? WHERE id=?", eid, int(k.split(":")[1]))
         await state.clear()
+        if newprod:
+            return await ask_desc(m, state, int(k.split(":")[1]))
         return await m.answer("Updated. /admin")
     if reset:
         await d.run("DELETE FROM emojis WHERE key=?", k)

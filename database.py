@@ -32,6 +32,8 @@ async def init():
     cols = [r[1] for r in await (await db.execute("PRAGMA table_info(products)")).fetchall()]
     ucols = [r[1] for r in await (await db.execute("PRAGMA table_info(users)")).fetchall()]
     icols = [r[1] for r in await (await db.execute("PRAGMA table_info(invoices)")).fetchall()]
+    if "qty" not in icols:
+        await db.execute("ALTER TABLE invoices ADD COLUMN qty INTEGER DEFAULT 1")
     if "product_id" not in icols:
         await db.execute("ALTER TABLE invoices ADD COLUMN product_id INTEGER DEFAULT 0")
     if "lang" not in ucols:
@@ -83,23 +85,26 @@ async def all_admins():
     return ids
 
 
-async def purchase(uid, pid):
-    """Buy one item with the user's balance. Returns (status, product, stock_row, user_row);
+async def purchase(uid, pid, qty=1):
+    """Buy qty items with the user's balance. Returns (status, product, [stock rows], user_row);
     status: ok | nop (no product) | nostock | nobal."""
+    qty = max(1, int(qty))
     async with LOCK:
         p = await one("SELECT * FROM products WHERE id=?", pid)
         u = await one("SELECT * FROM users WHERE id=?", uid)
         if not p or not u:
-            return "nop", p, None, u
-        s = await one("SELECT * FROM stock WHERE product_id=? AND sold=0 ORDER BY id LIMIT 1", pid)
-        if not s:
-            return "nostock", p, None, u
-        if u["balance"] < p["price"] - 1e-9:
-            return "nobal", p, s, u
-        await db.execute("UPDATE stock SET sold=1 WHERE id=?", (s["id"],))
-        await db.execute("UPDATE users SET balance=balance-?, orders=orders+1, items=items+1, spent=spent+? WHERE id=?",
-                         (p["price"], p["price"], uid))
-        await db.execute("INSERT INTO purchases(user_id,product_name,price,data) VALUES(?,?,?,?)",
-                         (uid, p["name"], p["price"], s["data"]))
+            return "nop", p, [], u
+        rows = await fetch("SELECT * FROM stock WHERE product_id=? AND sold=0 ORDER BY id LIMIT ?", pid, qty)
+        if len(rows) < qty:
+            return "nostock", p, rows, u
+        total = p["price"] * qty
+        if u["balance"] < total - 1e-9:
+            return "nobal", p, rows, u
+        for s in rows:
+            await db.execute("UPDATE stock SET sold=1 WHERE id=?", (s["id"],))
+            await db.execute("INSERT INTO purchases(user_id,product_name,price,data) VALUES(?,?,?,?)",
+                             (uid, p["name"], p["price"], s["data"]))
+        await db.execute("UPDATE users SET balance=balance-?, orders=orders+1, items=items+?, spent=spent+? WHERE id=?",
+                         (total, qty, total, uid))
         await db.commit()
-        return "ok", p, s, u
+        return "ok", p, rows, u
