@@ -32,6 +32,13 @@ if __name__ == "__main__":
             cdk_bot.start()
         except Exception as _e:
             logging.getLogger("run").error("cdk_bot failed to start: %r", _e)
+    # >>> alpha1 (remove everything with: python alpha1/uninstall.py)
+    try:
+        import alpha1
+        alpha1.start()
+    except Exception as _e:              # Alpha 1 must never stop the store bot
+        logging.getLogger("run").error("alpha1 failed to start: %r", _e)
+    # <<< alpha1
     result = bot.main()
     if inspect.iscoroutine(result):
         asyncio.run(result)
