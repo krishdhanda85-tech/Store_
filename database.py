@@ -38,6 +38,9 @@ async def init():
         await db.execute("ALTER TABLE invoices ADD COLUMN product_id INTEGER DEFAULT 0")
     if "lang" not in ucols:
         await db.execute("ALTER TABLE users ADD COLUMN lang TEXT DEFAULT ''")
+    if "lang_ok" not in ucols:                       # 1 = user already picked a language
+        await db.execute("ALTER TABLE users ADD COLUMN lang_ok INTEGER DEFAULT 0")
+        await db.execute("UPDATE users SET lang_ok=1")      # existing users keep their language, no pop-up
     if "description" not in cols:
         await db.execute("ALTER TABLE products ADD COLUMN description TEXT DEFAULT ''")
     await db.commit()

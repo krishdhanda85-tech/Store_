@@ -92,10 +92,34 @@ def topup_screen(lg):
 
 
 # ---------------- commands ----------------
+LANG_PROMPT = "🌐 Choose your language / Выберите язык / Chọn ngôn ngữ / 请选择语言"
+
+
+def lang_picker():
+    return ikb([[btn(name, f"slang:{k}")] for k, name in LANGS.items()])
+
+
 @router.message(CommandStart())
 async def h_start(m: Message, state: FSMContext):
     await state.clear()
+    r = await d.one("SELECT lang_ok FROM users WHERE id=?", m.from_user.id)
+    if r and not r[0]:                                  # first time: ask the language before the menu
+        return await m.answer(LANG_PROMPT, reply_markup=lang_picker())
     await send_main(m, m.from_user)
+
+
+@router.callback_query(F.data.startswith("slang:"))
+async def c_slang(cb: CallbackQuery):
+    k = cb.data.split(":")[1]
+    if k not in LANGS:
+        return await cb.answer()
+    await d.run("UPDATE users SET lang=?, lang_ok=1 WHERE id=?", k, cb.from_user.id)
+    await cb.answer(tr(k, "lang_saved"))
+    try:
+        await cb.message.delete()
+    except Exception:
+        pass
+    await send_main(cb.message, cb.from_user)
 
 
 @router.message(Command("cancel"))
@@ -306,7 +330,7 @@ async def c_setlang(cb: CallbackQuery):
     k = cb.data.split(":")[1]
     if k not in LANGS:
         return await cb.answer()
-    await d.run("UPDATE users SET lang=? WHERE id=?", k, cb.from_user.id)
+    await d.run("UPDATE users SET lang=?, lang_ok=1 WHERE id=?", k, cb.from_user.id)
     await cb.answer(tr(k, "lang_saved"))
     t, kb = await misc_screen(k)
     await edit(cb, t, kb)
