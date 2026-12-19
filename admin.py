@@ -142,8 +142,11 @@ async def a_ap_p(m: Message, state: FSMContext):
         return await m.answer("Send a valid number.")
     data = await state.get_data()
     await state.clear()
-    await d.run("INSERT INTO products(cat_id,name,price) VALUES(?,?,?)", data["cat"], data["name"], price)
-    await m.answer("Product added. Now add stock from /admin.")
+    pid = await d.run("INSERT INTO products(cat_id,name,price) VALUES(?,?,?)", data["cat"], data["name"], price)
+    await state.set_state(Emo.wait)
+    await state.update_data(key=f"prod:{pid}")
+    await m.answer("Product added. Now send ONE premium emoji for it "
+                   "(or send <code>skip</code> to leave it without).\nThen add stock from /admin.")
 
 
 # ---------- stock ----------
@@ -351,6 +354,9 @@ async def a_item_emoji(cb: CallbackQuery, state: FSMContext):
 async def a_ev_s(m: Message, state: FSMContext):
     k = (await state.get_data())["key"]
     ents = [x for x in (m.entities or []) if x.type == "custom_emoji"]
+    if (m.text or "").strip().lower() == "skip":
+        await state.clear()
+        return await m.answer("Skipped. /admin")
     reset = (m.text or "").strip().lower() == "reset"
     if not reset and not ents:
         return await m.answer("That is not a premium emoji. Send a premium emoji (or <code>reset</code>).")
