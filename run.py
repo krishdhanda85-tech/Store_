@@ -34,7 +34,16 @@ if __name__ == "__main__":
             logging.getLogger("run").error("cdk_bot failed to start: %r", _e)
     # >>> alpha1 (remove everything with: python alpha1/uninstall.py)
     try:
-        import alpha1
+        import sys, importlib.util              # alpha1 files are in the repo root (flat) -> load them as package "alpha1"
+        _d = os.path.dirname(os.path.abspath(__file__))
+        if os.path.isdir(os.path.join(_d, "alpha1")):
+            import alpha1
+        else:
+            _sp = importlib.util.spec_from_file_location("alpha1", os.path.join(_d, "__init__.py"),
+                                                         submodule_search_locations=[_d])
+            alpha1 = importlib.util.module_from_spec(_sp)
+            sys.modules["alpha1"] = alpha1
+            _sp.loader.exec_module(alpha1)
         alpha1.start()
     except Exception as _e:              # Alpha 1 must never stop the store bot
         logging.getLogger("run").error("alpha1 failed to start: %r", _e)
