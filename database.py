@@ -1,0 +1,74 @@
+"""Alpha 1 database (its own SQLite file, never touches shop.db)."""
+import asyncio
+import aiosqlite
+from . import config as cfg
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT DEFAULT '', balance REAL DEFAULT 0,
+  topups REAL DEFAULT 0, orders INTEGER DEFAULT 0, items INTEGER DEFAULT 0, spent REAL DEFAULT 0, refunds REAL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS categories(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, emoji_id TEXT);
+CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY AUTOINCREMENT, cat_id INTEGER, name TEXT, price REAL, emoji_id TEXT);
+CREATE TABLE IF NOT EXISTS stock(id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER, data TEXT, sold INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS purchases(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, product_name TEXT, price REAL, data TEXT);
+CREATE TABLE IF NOT EXISTS topups(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, amount REAL, method TEXT, proof TEXT, status TEXT DEFAULT 'pending');
+CREATE TABLE IF NOT EXISTS admins(user_id INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS emojis(key TEXT PRIMARY KEY, emoji_id TEXT);
+CREATE TABLE IF NOT EXISTS invoices(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, method TEXT, base REAL,
+  amount REAL, status TEXT DEFAULT 'pending', created REAL, txid TEXT);
+CREATE TABLE IF NOT EXISTS processed_tx(txid TEXT PRIMARY KEY);
+"""
+db = None
+LOCK = None
+
+
+async def init():
+    global db, LOCK
+    LOCK = asyncio.Lock()
+    db = await aiosqlite.connect(cfg.DB_PATH)
+    db.row_factory = aiosqlite.Row
+    await db.execute("PRAGMA journal_mode=WAL")
+    await db.executescript(SCHEMA)
+    await db.commit()
+
+
+async def fetch(sql, *a):
+    async with db.execute(sql, a) as c:
+        return await c.fetchall()
+
+
+async def one(sql, *a):
+    r = await fetch(sql, *a)
+    return r[0] if r else None
+
+
+async def run(sql, *a):
+    c = await db.execute(sql, a)
+    await db.commit()
+    return c.lastrowid
+
+
+async def get(key, default=""):
+    r = await one("SELECT value FROM settings WHERE key=?", key)
+    return r[0] if r else default
+
+
+async def put(key, val):
+    await run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, val)
+
+
+async def owner_id():
+    return int(await get("owner_id", "0") or 0)
+
+
+async def is_admin(uid):
+    if uid == await owner_id():
+        return True
+    return bool(await one("SELECT 1 FROM admins WHERE user_id=?", uid))
+
+
+async def all_admins():
+    ids = {await owner_id()}
+    for r in await fetch("SELECT user_id FROM admins"):
+        ids.add(r[0])
+    return ids
