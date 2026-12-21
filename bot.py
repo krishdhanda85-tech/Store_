@@ -3720,29 +3720,69 @@ async def reopen(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ---------------------------------------------------------------- backup / restore (owner only)
-def _make_backup_file() -> str:
-    import sqlite3, tempfile
-    tmp = os.path.join(tempfile.gettempdir(), "shop_backup.db")
-    if os.path.exists(tmp):
-        os.remove(tmp)
+_BACKUP_PART = 45 * 1024 * 1024      # Telegram bots can upload max 50 MB per file; stay below it
+
+
+def _make_backup_files() -> list:
+    """Safe copy of the database, gzip-compressed and split in <=45 MB parts. Returns the file paths."""
+    import sqlite3, tempfile, gzip, shutil, glob
+    d = tempfile.gettempdir()
+    tmp = os.path.join(d, "shop_backup.db")
+    gz = tmp + ".gz"
+    for old in [tmp, gz] + glob.glob(gz + ".part*"):
+        if os.path.exists(old):
+            os.remove(old)
     src = sqlite3.connect(db.path)
     dst = sqlite3.connect(tmp)
     with dst:
         src.backup(dst)
     dst.close(); src.close()
-    return tmp
+    with open(tmp, "rb") as fi, gzip.open(gz, "wb", compresslevel=9) as fo:
+        shutil.copyfileobj(fi, fo, 1024 * 1024)
+    os.remove(tmp)
+    if os.path.getsize(gz) <= _BACKUP_PART:
+        return [gz]
+    parts = []
+    with open(gz, "rb") as fi:
+        n = 1
+        while True:
+            chunk = fi.read(_BACKUP_PART)
+            if not chunk:
+                break
+            p = f"{gz}.part{n:02d}"
+            with open(p, "wb") as fo:
+                fo.write(chunk)
+            parts.append(p)
+            n += 1
+    os.remove(gz)
+    return parts
+
+
+async def _send_backup(send_document, caption_ok: str):
+    paths = await asyncio.to_thread(_make_backup_files)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
+    total = len(paths)
+    for i, path in enumerate(paths, 1):
+        name = f"shop_{stamp}.db.gz" if total == 1 else f"shop_{stamp}.db.gz.part{i:02d}"
+        cap = caption_ok if total == 1 else f"{caption_ok} (part {i}/{total})"
+        with open(path, "rb") as fh:
+            await send_document(fh, filename=name, caption=cap, read_timeout=300, write_timeout=300)
+        os.remove(path)
+    if total > 1:
+        return (f"Backup is big, so it was sent in {total} parts. To restore: download all parts, join them in order "
+                f"(Linux/Termux: cat shop_{stamp}.db.gz.part* > shop.db.gz), then gunzip shop.db.gz.")
+    return None
 
 
 async def backup_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Owner only: /backup - send a safe copy of the database to this chat."""
+    """Owner only: /backup - send a safe, compressed copy of the database to this chat."""
     if not is_owner(update.effective_user.id):
         return
     try:
-        path = await asyncio.to_thread(_make_backup_file)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
-        with open(path, "rb") as fh:
-            await update.message.reply_document(fh, filename=f"shop_{stamp}.db",
-                                                caption="✅ Backup. Keep this file safe (it contains user data and API key hashes).")
+        note = await _send_backup(update.message.reply_document,
+                                  "✅ Backup. Keep this file safe (it contains user data and API key hashes).")
+        if note:
+            await update.message.reply_text(note)
     except Exception as e:
         log.exception("backup failed")
         await update.message.reply_text(f"Backup failed: {str(e)[:300]}")
@@ -3750,10 +3790,9 @@ async def backup_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def backup_job(context: ContextTypes.DEFAULT_TYPE):
     try:
-        path = await asyncio.to_thread(_make_backup_file)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
-        with open(path, "rb") as fh:
-            await context.bot.send_document(owner_id(), fh, filename=f"shop_{stamp}.db", caption="🗂 Daily backup")
+        async def _send(fh, **kw):
+            return await context.bot.send_document(owner_id(), fh, **kw)
+        await _send_backup(_send, "🗂 Daily backup")
     except Exception:
         log.exception("daily backup failed")
 
@@ -3790,6 +3829,11 @@ async def restore_doc(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         f = await context.bot.get_file(doc.file_id)
         await f.download_to_drive(tmp)
+        if (doc.file_name or "").lower().endswith(".gz"):
+            import gzip
+            with gzip.open(tmp, "rb") as gi, open(tmp + ".raw", "wb") as go:
+                shutil.copyfileobj(gi, go, 1024 * 1024)
+            os.replace(tmp + ".raw", tmp)
         chk = sqlite3.connect(tmp)
         ok = chk.execute("PRAGMA integrity_check").fetchone()[0]
         tables = {r[0] for r in chk.execute("SELECT name FROM sqlite_master WHERE type='table'")}
