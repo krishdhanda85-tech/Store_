@@ -1111,6 +1111,17 @@ class Database(GrowthMixin):
             c.execute("UPDATE tickets SET status='open', closed_at=NULL, closed_by=NULL WHERE id=?", (tid,))
         c.commit(); c.close()
 
+    def close_all_tickets(self, by="admin"):
+        """Close every open ticket. Returns the (id, user_id) rows that were closed."""
+        c=self.conn(); closed=[]
+        for r in c.execute("SELECT id, user_id FROM tickets WHERE status='open'").fetchall():
+            cur=c.execute("UPDATE tickets SET status='closed', closed_at=?, closed_by=? WHERE id=? AND status='open'",
+                          (self._now(), by, r["id"]))
+            if cur.rowcount:
+                closed.append((r["id"], r["user_id"]))
+        c.commit(); c.close()
+        return closed
+
     def count_open_tickets(self, uid):
         c=self.conn(); n=c.execute("SELECT COUNT(*) n FROM tickets WHERE user_id=? AND status='open'", (uid,)).fetchone()["n"]; c.close(); return n
 

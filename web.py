@@ -1085,6 +1085,9 @@ if(location.hash){var t=document.querySelector(location.hash);if(t&&t.tagName===
 .pill.done{background:var(--grey);color:var(--muted)}
 </style>
 <div class="page-head"><h2>Support</h2></div>
+{% if cnt.open %}<form method="post" action="{{ url_for('tickets_close_all') }}" class="pbar" onsubmit="return confirm('Close ALL {{ cnt.open }} open tickets?')">
+<button type="submit" class="red sm">Close all ({{ cnt.open }})</button>
+<label><input type="checkbox" name="notify" value="1" checked style="width:auto;flex:none;min-width:0"> Send closed + rating message to customers</label></form>{% endif %}
 <div class="tabs">
 {% for k, lbl, n in [('open','Open',cnt.open),('closed','Closed',cnt.closed),('all','All',cnt.all)] %}<a href="{{ url_for('tickets', status=k) }}" class="{{ 'on' if st == k }}">{{ lbl }}<b>{{ n }}</b></a>{% endfor %}
 </div>
@@ -2526,6 +2529,16 @@ def tickets():
         st = "open"
     q = request.args.get("q", "").strip()
     return render("tickets.html", rows=db.tickets_overview(st, q), st=st, q=q, cnt=db.ticket_counts())
+
+
+@app.route("/tickets/close-all", methods=["POST"])
+def tickets_close_all():
+    closed = db.close_all_tickets("admin")
+    if request.form.get("notify"):
+        for tid, uid in closed:
+            _msg_rating(uid, tid)
+    flash(f"{len(closed)} ticket(s) closed.")
+    return redirect(url_for("tickets"))
 
 
 @app.route("/tickets/<int:tid>")
