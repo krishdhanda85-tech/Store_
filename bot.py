@@ -1249,6 +1249,35 @@ def tier_for(spent: float, language: str) -> str:
     return tt(language, "no_tier")
 
 
+async def drop_bad_icons(bot, markup):
+    """One dead emoji ID makes Telegram refuse the whole keyboard. Remove only the dead ones;
+    if they cannot be identified, remove all icons."""
+    ids = list({d["icon_custom_emoji_id"] for row in markup.inline_keyboard for b in row
+                for d in [b.to_dict()] if d.get("icon_custom_emoji_id")})
+    try:
+        good = set()
+        for i in range(0, len(ids), 200):
+            good.update(s.custom_emoji_id for s in await bot.get_custom_emoji_stickers(ids[i:i + 200]))
+    except Exception as e:
+        log.warning("could not check the button emoji IDs: %s", e)
+        return strip_icons(markup)
+    bad = set(ids) - good
+    if not bad:
+        return strip_icons(markup)
+    log.warning("invalid button emoji IDs, replace these: %s", ", ".join(sorted(bad)))
+    rows = []
+    for row in markup.inline_keyboard:
+        new_row = []
+        for b in row:
+            d = b.to_dict()
+            if d.get("icon_custom_emoji_id") in bad:
+                d.pop("icon_custom_emoji_id")
+                b = _Btn.de_json(d, None)
+            new_row.append(b)
+        rows.append(new_row)
+    return Markup(rows)
+
+
 async def edit(q, text, markup=None):
     """Edit the message in place; ignore Telegram's 'message is not modified'."""
     text = noanim(text)
@@ -1260,7 +1289,7 @@ async def edit(q, text, markup=None):
             return
         if markup is not None and strip_icons(markup) is not markup:
             log.warning("Telegram refused button icons (%s) - sending without them", e)
-            await edit(q, text, strip_icons(markup))
+            await edit(q, text, await drop_bad_icons(q.get_bot(), markup))
             return
         if "no text in the message" in err:   # the UPI screen is a photo (QR): replace it with a new message
             chat = q.message.chat
@@ -1287,8 +1316,13 @@ async def respond(update, text, markup=None):
             if markup is None or strip_icons(markup) is markup:
                 raise
             log.warning("Telegram refused button icons (%s) - sending without them", e)
-            await update.effective_message.reply_text(text, reply_markup=strip_icons(markup), parse_mode=HTML,
-                                                      disable_web_page_preview=True)
+            try:
+                await update.effective_message.reply_text(
+                    text, reply_markup=await drop_bad_icons(update.get_bot(), markup), parse_mode=HTML,
+                    disable_web_page_preview=True)
+            except BadRequest:
+                await update.effective_message.reply_text(text, reply_markup=strip_icons(markup), parse_mode=HTML,
+                                                          disable_web_page_preview=True)
 
 
 def clear_await(context):
