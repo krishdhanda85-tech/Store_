@@ -358,11 +358,14 @@ class Database(GrowthMixin):
             c.execute("CREATE TABLE IF NOT EXISTS otp_grants(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,"
                       " mail_id INTEGER NOT NULL, order_id TEXT, line TEXT, otp_limit INTEGER NOT NULL DEFAULT 1,"
                       " used INTEGER NOT NULL DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
+            import netflix_otp
+            netflix_otp.ensure_login_col(c)
             for ln in lines:
                 m = re.search(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", ln or "")
                 if not m:
                     continue
-                r = c.execute("SELECT id FROM otp_mails WHERE lower(email)=?", (m.group(0).lower(),)).fetchone()
+                addr = m.group(0).lower()
+                r = c.execute("SELECT id FROM otp_mails WHERE lower(email)=? OR lower(login_email)=?", (addr, addr)).fetchone()
                 if r:
                     c.execute("INSERT INTO otp_grants(user_id,mail_id,order_id,line,otp_limit) VALUES(?,?,?,?,?)",
                               (uid, r["id"], oid, (ln or "")[:300], per))

@@ -1559,7 +1559,7 @@ def _netflix_portal_data(uid):
     import netflix_otp
     c = netflix_otp._conn()
     try:
-        rows = c.execute("""SELECT g.id,g.otp_limit,g.used,g.line,m.email
+        rows = c.execute("""SELECT g.id,g.otp_limit,g.used,g.line,COALESCE(NULLIF(m.login_email,''),m.email) AS email
                            FROM otp_grants g JOIN otp_mails m ON m.id=g.mail_id
                            WHERE g.user_id=? AND g.used<g.otp_limit ORDER BY g.id""", (uid,)).fetchall()
         out=[]

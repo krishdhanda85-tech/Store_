@@ -96,7 +96,7 @@ def _name(u):
     return ("@" + u.username) if u.username else (u.full_name or str(u.id))
 
 
-_JOIN = """SELECT k.*, p.profile, p.passcode, m.id mid, m.email, m.pwd_enc, m.imap_host
+_JOIN = """SELECT k.*, p.profile, p.passcode, m.id mid, m.email, COALESCE(NULLIF(m.login_email,''),m.email) AS shown, m.pwd_enc, m.imap_host
            FROM cdk_keys k JOIN cdk_profiles p ON p.id=k.profile_id JOIN otp_mails m ON m.id=p.mail_id"""
 
 
@@ -116,7 +116,7 @@ def profile_text(k):
     left = P._left_days(k["expires_at"])
     bought = f"🛒 Bought: {esc(P._ist(k['bought_at']))}\n" if k.get("bought_at") else ""
     return ("🎬 <b>Netflix profile</b>\n\n"
-            f"📧 Email: <code>{esc(k['email'])}</code>\n"
+            f"📧 Email: <code>{esc(k['shown'])}</code>\n"
             f"👤 Profile: <b>{esc(k['profile'])}</b>\n"
             f"🔢 PIN: <code>{esc(k['passcode'])}</code>\n\n"
             + bought +

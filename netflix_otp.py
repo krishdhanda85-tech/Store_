@@ -65,7 +65,15 @@ CREATE TABLE IF NOT EXISTS otp_log(
 def _conn():
     c = tenancy.db.conn()
     c.executescript(SCHEMA)
+    ensure_login_col(c)
     return c
+
+
+def ensure_login_col(c):
+    """login_email = address the customer sees; email = mailbox the OTP is read from."""
+    if "login_email" not in [r[1] for r in c.execute("PRAGMA table_info(otp_mails)").fetchall()]:
+        c.execute("ALTER TABLE otp_mails ADD COLUMN login_email TEXT NOT NULL DEFAULT ''")
+        c.commit()
 
 
 def enabled():
@@ -183,7 +191,7 @@ def _log(uid, mid, result):
 
 def _grants(uid):
     c = _conn()
-    rows = c.execute("""SELECT g.id, g.otp_limit, g.used, g.line, m.email
+    rows = c.execute("""SELECT g.id, g.otp_limit, g.used, g.line, COALESCE(NULLIF(m.login_email,''),m.email) AS email
                         FROM otp_grants g JOIN otp_mails m ON m.id=g.mail_id
                         WHERE g.user_id=? AND g.used<g.otp_limit ORDER BY g.id""", (uid,)).fetchall()
     c.close()
@@ -196,7 +204,7 @@ def _profile_hint(line):
     return parts[1] if len(parts) > 1 else ""
 
 
-async def _read_and_send(uid, mail_id, addr, pwd_enc, host, used, limit, count_sql, count_arg):
+async def _read_and_send(uid, mail_id, addr, pwd_enc, host, used, limit, count_sql, count_arg, shown=None):
     pwd = decrypt(pwd_enc)
     if not pwd:
         return "⚠️ This mail is not set up correctly. Please contact the admin."
@@ -218,7 +226,7 @@ async def _read_and_send(uid, mail_id, addr, pwd_enc, host, used, limit, count_s
     if cur.rowcount == 0:
         return "⛔ Your OTP limit is finished. Please contact the admin."
     _log(uid, mail_id, "sent " + (res["code"] or "link"))
-    out = f"✅ Mail: {addr}\n"
+    out = f"✅ Mail: {shown or addr}\n"
     if res["code"]:
         out += f"🔑 Code: {res['code']}\n"
     if res["link"]:
@@ -228,7 +236,7 @@ async def _read_and_send(uid, mail_id, addr, pwd_enc, host, used, limit, count_s
 
 async def do_grant(uid: int, gid: int) -> str:
     c = _conn()
-    g = c.execute("""SELECT g.id, g.otp_limit, g.used, m.id mid, m.email, m.pwd_enc, m.imap_host
+    g = c.execute("""SELECT g.id, g.otp_limit, g.used, m.id mid, m.email, COALESCE(NULLIF(m.login_email,''),m.email) AS shown, m.pwd_enc, m.imap_host
                      FROM otp_grants g JOIN otp_mails m ON m.id=g.mail_id WHERE g.id=? AND g.user_id=?""",
                   (gid, uid)).fetchone()
     c.close()
@@ -237,13 +245,13 @@ async def do_grant(uid: int, gid: int) -> str:
     if g["used"] >= g["otp_limit"]:
         return f"⛔ The OTP for this profile was already used ({g['used']}/{g['otp_limit']})."
     return await _read_and_send(uid, g["mid"], g["email"], g["pwd_enc"], g["imap_host"], g["used"], g["otp_limit"],
-                                "UPDATE otp_grants SET used=used+1 WHERE id=? AND used<otp_limit", gid)
+                                "UPDATE otp_grants SET used=used+1 WHERE id=? AND used<otp_limit", gid, g["shown"])
 
 
 async def do_otp(uid: int) -> str:
     """Old manual assignment (admin assigned a mail to a user)."""
     c = _conn()
-    a = c.execute("""SELECT a.id, a.otp_limit, a.used, m.id mid, m.email, m.pwd_enc, m.imap_host
+    a = c.execute("""SELECT a.id, a.otp_limit, a.used, m.id mid, m.email, COALESCE(NULLIF(m.login_email,''),m.email) AS shown, m.pwd_enc, m.imap_host
                      FROM otp_assign a JOIN otp_mails m ON m.id=a.mail_id WHERE a.user_id=?""",
                   (uid,)).fetchone()
     c.close()
@@ -252,12 +260,12 @@ async def do_otp(uid: int) -> str:
     if a["used"] >= a["otp_limit"]:
         return f"⛔ Your OTP limit is finished ({a['used']}/{a['otp_limit']}). Please contact the admin."
     return await _read_and_send(uid, a["mid"], a["email"], a["pwd_enc"], a["imap_host"], a["used"], a["otp_limit"],
-                                "UPDATE otp_assign SET used=used+1 WHERE id=? AND used<otp_limit", a["id"])
+                                "UPDATE otp_assign SET used=used+1 WHERE id=? AND used<otp_limit", a["id"], a["shown"])
 
 
 def _unlimited(uid):
     c = _conn()
-    rows = c.execute("""SELECT u.id, m.email FROM otp_unlimited u JOIN otp_mails m ON m.id=u.mail_id
+    rows = c.execute("""SELECT u.id, COALESCE(NULLIF(m.login_email,''),m.email) AS email FROM otp_unlimited u JOIN otp_mails m ON m.id=u.mail_id
                         WHERE u.user_id=? ORDER BY u.id""", (uid,)).fetchall()
     c.close()
     return rows
@@ -266,7 +274,7 @@ def _unlimited(uid):
 async def do_unlimited(uid: int, rid: int) -> str:
     """Admin-given access: no limit, the try is never counted against anything."""
     c = _conn()
-    u = c.execute("""SELECT u.id, m.id mid, m.email, m.pwd_enc, m.imap_host
+    u = c.execute("""SELECT u.id, m.id mid, m.email, COALESCE(NULLIF(m.login_email,''),m.email) AS shown, m.pwd_enc, m.imap_host
                      FROM otp_unlimited u JOIN otp_mails m ON m.id=u.mail_id WHERE u.id=? AND u.user_id=?""",
                   (rid, uid)).fetchone()
     c.close()
@@ -295,7 +303,7 @@ async def do_unlimited(uid: int, rid: int) -> str:
     c.commit()
     c.close()
     _log(uid, u["mid"], "unlimited sent " + (res["code"] or "link"))
-    out = f"✅ Mail: {u['email']}\n"
+    out = f"✅ Mail: {u['shown']}\n"
     if res["code"]:
         out += f"🔑 Code: {res['code']}\n"
     if res["link"]:
@@ -379,15 +387,16 @@ A try counts only when a code/link was really found. Gmail needs an <b>App Passw
 
 <div class="card"><h3>Mails</h3>
 <form method="post"><input type="hidden" name="action" value="addmail">
-<label>Email</label><input name="email" type="email" required>
+<label>OTP mail <span class="hint">code is read from here, customer never sees it</span></label><input name="email" type="email" required>
+<label>Login mail <span class="hint">shown to customer; blank = same as OTP mail</span></label><input name="login_email" type="email">
 <label>App password <span class="hint">stored encrypted</span></label><input name="pwd" required autocomplete="off">
 <label>IMAP host</label><input name="host" value="imap.gmail.com">
 <button type="submit">Add / update mail</button></form>
-<div class="scroll"><table><tr><th>Mail</th><th>Host</th><th>Customers</th><th></th></tr>
-{% for m in mails %}<tr><td>{{ m.email }}</td><td>{{ m.imap_host }}</td><td>{{ m.n }}</td>
+<div class="scroll"><table><tr><th>OTP mail</th><th>Login mail</th><th>Host</th><th>Customers</th><th></th></tr>
+{% for m in mails %}<tr><td>{{ m.email }}</td><td>{{ m.login_email or '-' }}</td><td>{{ m.imap_host }}</td><td>{{ m.n }}</td>
 <td><form method="post" style="display:inline" onsubmit="return confirm('Delete this mail and its assignments?')">
 <input type="hidden" name="action" value="delmail"><input type="hidden" name="id" value="{{ m.id }}"><button type="submit" class="red">Delete</button></form></td></tr>
-{% else %}<tr><td colspan="4">No mail yet.</td></tr>{% endfor %}</table></div></div>
+{% else %}<tr><td colspan="5">No mail yet.</td></tr>{% endfor %}</table></div></div>
 
 <div class="card"><h3>Assign to a customer</h3>
 <form method="post"><input type="hidden" name="action" value="assign">
@@ -434,13 +443,20 @@ def home():
             if act == "addmail":
                 em = f.get("email", "").strip().lower()
                 pw = f.get("pwd", "").replace(" ", "")
+                login = f.get("login_email", "").strip().lower()
+                if login == em:
+                    login = ""
+                clash = c.execute("SELECT 1 FROM otp_mails WHERE lower(email)<>? AND (lower(email)=? OR lower(login_email)=?)",
+                                  (em, login or em, login or em)).fetchone()
                 if not em or not pw:
                     flash("Email and app password are required.", "err")
+                elif clash:
+                    flash("This login mail is already used by another entry.", "err")
                 else:
                     try:
-                        c.execute("""INSERT INTO otp_mails(email,pwd_enc,imap_host) VALUES(?,?,?)
-                                     ON CONFLICT(email) DO UPDATE SET pwd_enc=excluded.pwd_enc, imap_host=excluded.imap_host""",
-                                  (em, encrypt(pw), f.get("host", "").strip() or "imap.gmail.com"))
+                        c.execute("""INSERT INTO otp_mails(email,pwd_enc,imap_host,login_email) VALUES(?,?,?,?)
+                                     ON CONFLICT(email) DO UPDATE SET pwd_enc=excluded.pwd_enc, imap_host=excluded.imap_host, login_email=excluded.login_email""",
+                                  (em, encrypt(pw), f.get("host", "").strip() or "imap.gmail.com", login))
                         c.commit()
                         flash("Mail saved.")
                     except ValueError as e:
