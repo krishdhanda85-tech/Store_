@@ -16,7 +16,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 from email.header import decode_header, make_header
-from email.utils import parsedate_to_datetime
+from email.utils import getaddresses, parsedate_to_datetime
 
 from flask import Blueprint, request, redirect, url_for, flash
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -35,9 +35,11 @@ _last_try = {}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS otp_mails(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    email TEXT UNIQUE NOT NULL,
+    email TEXT NOT NULL,
     pwd_enc TEXT NOT NULL,
-    imap_host TEXT NOT NULL DEFAULT 'imap.gmail.com');
+    imap_host TEXT NOT NULL DEFAULT 'imap.gmail.com',
+    login_email TEXT NOT NULL DEFAULT '',
+    UNIQUE(email, login_email));
 CREATE TABLE IF NOT EXISTS otp_assign(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER UNIQUE NOT NULL,
@@ -70,10 +72,45 @@ def _conn():
 
 
 def ensure_login_col(c):
-    """login_email = address the customer sees; email = mailbox the OTP is read from."""
-    if "login_email" not in [r[1] for r in c.execute("PRAGMA table_info(otp_mails)").fetchall()]:
-        c.execute("ALTER TABLE otp_mails ADD COLUMN login_email TEXT NOT NULL DEFAULT ''")
+    """One OTP inbox (email) may have many login mails: unique on (email, login_email), ids are kept."""
+    def state():
+        row = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='otp_mails'").fetchone()
+        sql = "".join((row[0] if row else "").split()).lower()
+        cols = [r[1] for r in c.execute("PRAGMA table_info(otp_mails)").fetchall()]
+        return bool(row) and "unique(email,login_email)" not in sql, "login_email" in cols
+
+    if not state()[0]:
+        return
+    c.commit()
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        old, has_login = state()          # another process may have migrated meanwhile
+        if old:
+            c.execute("""CREATE TABLE otp_mails_new(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, pwd_enc TEXT NOT NULL,
+                imap_host TEXT NOT NULL DEFAULT 'imap.gmail.com', login_email TEXT NOT NULL DEFAULT '',
+                UNIQUE(email, login_email))""")
+            c.execute("INSERT INTO otp_mails_new(id,email,pwd_enc,imap_host,login_email) "
+                      "SELECT id,email,pwd_enc,imap_host," + ("login_email" if has_login else "''") + " FROM otp_mails")
+            c.execute("DROP TABLE otp_mails")
+            c.execute("ALTER TABLE otp_mails_new RENAME TO otp_mails")
         c.commit()
+    except Exception:
+        c.rollback()
+        raise
+
+
+def _to_filter(addr, shown):
+    """Recipient the Netflix mail must have, or None (inbox with only its own address)."""
+    shown = (shown or addr).lower()
+    if shown != addr.lower():
+        return shown
+    c = _conn()
+    try:
+        n = c.execute("SELECT COUNT(*) FROM otp_mails WHERE email=?", (addr,)).fetchone()[0]
+    finally:
+        c.close()
+    return shown if n > 1 else None
 
 
 def enabled():
@@ -133,17 +170,24 @@ def extract_code(text, subject, d=None):
     return m.group(1) if m else None
 
 
-def fetch_netflix_mail(addr, pwd, host):
+def fetch_netflix_mail(addr, pwd, host, shown=None):
     """Newest recent Netflix mail as {'code','link'} or None (blocking - run in a thread)."""
+    want = _to_filter(addr, shown)
     M = imaplib.IMAP4_SSL(host, timeout=20)
     try:
         M.login(addr, pwd)
         M.select("INBOX", readonly=True)
         _, data = M.search(None, '(FROM "netflix.com")')
-        ids = data[0].split()[-6:]
+        ids = data[0].split()[-(40 if want else 6):]
         oldest = datetime.now(timezone.utc) - timedelta(minutes=MAX_AGE_MIN)
         best_code = best_link = None
         for i in reversed(ids):
+            if want:      # read only the headers first: skip mails meant for another login mail
+                _, h = M.fetch(i, "(BODY.PEEK[HEADER])")
+                hm = email.message_from_bytes(h[0][1])
+                rcpt = [str(v) for k in ("To", "X-Original-To", "Delivered-To") for v in hm.get_all(k, [])]
+                if want not in [a.lower() for _, a in getaddresses(rcpt)]:
+                    continue
             _, d = M.fetch(i, "(RFC822)")
             msg = email.message_from_bytes(d[0][1])
             try:
@@ -209,7 +253,7 @@ async def _read_and_send(uid, mail_id, addr, pwd_enc, host, used, limit, count_s
     if not pwd:
         return "⚠️ This mail is not set up correctly. Please contact the admin."
     try:
-        res = await asyncio.to_thread(fetch_netflix_mail, addr, pwd, host)
+        res = await asyncio.to_thread(fetch_netflix_mail, addr, pwd, host, shown)
     except Exception as e:
         log.warning("OTP mail check failed for %s: %s", addr, type(e).__name__)
         _log(uid, mail_id, "error: " + type(e).__name__)
@@ -289,7 +333,7 @@ async def do_unlimited(uid: int, rid: int) -> str:
     if not pwd:
         return "⚠️ This mail is not set up correctly. Please contact the admin."
     try:
-        res = await asyncio.to_thread(fetch_netflix_mail, u["email"], pwd, u["imap_host"])
+        res = await asyncio.to_thread(fetch_netflix_mail, u["email"], pwd, u["imap_host"], u["shown"])
     except Exception as e:
         log.warning("OTP mail check failed for %s: %s", u["email"], type(e).__name__)
         _log(uid, u["mid"], "unlimited error: " + type(e).__name__)
@@ -389,7 +433,7 @@ A try counts only when a code/link was really found. Gmail needs an <b>App Passw
 <form method="post"><input type="hidden" name="action" value="addmail">
 <label>OTP mail <span class="hint">code is read from here, customer never sees it</span></label><input name="email" type="email" required>
 <label>Login mail <span class="hint">shown to customer; blank = same as OTP mail</span></label><input name="login_email" type="email">
-<label>App password <span class="hint">stored encrypted</span></label><input name="pwd" required autocomplete="off">
+<label>App password <span class="hint">stored encrypted</span></label><input name="pwd" autocomplete="off" placeholder="blank = keep the saved one">
 <label>IMAP host</label><input name="host" value="imap.gmail.com">
 <button type="submit">Add / update mail</button></form>
 <div class="scroll"><table><tr><th>OTP mail</th><th>Login mail</th><th>Host</th><th>Customers</th><th></th></tr>
@@ -446,17 +490,23 @@ def home():
                 login = f.get("login_email", "").strip().lower()
                 if login == em:
                     login = ""
-                clash = c.execute("SELECT 1 FROM otp_mails WHERE lower(email)<>? AND (lower(email)=? OR lower(login_email)=?)",
-                                  (em, login or em, login or em)).fetchone()
-                if not em or not pw:
+                eff = login or em
+                clash = c.execute("SELECT 1 FROM otp_mails WHERE lower(COALESCE(NULLIF(login_email,''),email))=? "
+                                  "AND NOT (lower(email)=? AND login_email=?)", (eff, em, login)).fetchone()
+                old = c.execute("SELECT pwd_enc FROM otp_mails WHERE email=? ORDER BY id DESC LIMIT 1", (em,)).fetchone()
+                if not em or not (pw or old):
                     flash("Email and app password are required.", "err")
                 elif clash:
                     flash("This login mail is already used by another entry.", "err")
                 else:
                     try:
+                        enc = encrypt(pw) if pw else old["pwd_enc"]
+                        host = f.get("host", "").strip() or "imap.gmail.com"
                         c.execute("""INSERT INTO otp_mails(email,pwd_enc,imap_host,login_email) VALUES(?,?,?,?)
-                                     ON CONFLICT(email) DO UPDATE SET pwd_enc=excluded.pwd_enc, imap_host=excluded.imap_host, login_email=excluded.login_email""",
-                                  (em, encrypt(pw), f.get("host", "").strip() or "imap.gmail.com", login))
+                                     ON CONFLICT(email, login_email) DO UPDATE SET pwd_enc=excluded.pwd_enc,
+                                     imap_host=excluded.imap_host""", (em, enc, host, login))
+                        if pw:      # one inbox = one app password
+                            c.execute("UPDATE otp_mails SET pwd_enc=? WHERE email=?", (enc, em))
                         c.commit()
                         flash("Mail saved.")
                     except ValueError as e:

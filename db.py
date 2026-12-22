@@ -365,7 +365,8 @@ class Database(GrowthMixin):
                 if not m:
                     continue
                 addr = m.group(0).lower()
-                r = c.execute("SELECT id FROM otp_mails WHERE lower(email)=? OR lower(login_email)=?", (addr, addr)).fetchone()
+                r = c.execute("SELECT id FROM otp_mails WHERE lower(email)=? OR lower(login_email)=? "
+                              "ORDER BY lower(COALESCE(NULLIF(login_email,''),email))=? DESC, id LIMIT 1", (addr, addr, addr)).fetchone()
                 if r:
                     c.execute("INSERT INTO otp_grants(user_id,mail_id,order_id,line,otp_limit) VALUES(?,?,?,?,?)",
                               (uid, r["id"], oid, (ln or "")[:300], per))

@@ -214,7 +214,7 @@ def _otp(uid):
         if not pwd:
             return "nomail", None
         try:
-            res = netflix_otp.fetch_netflix_mail(k["email"], pwd, k["imap_host"])
+            res = netflix_otp.fetch_netflix_mail(k["email"], pwd, k["imap_host"], k["shown"])
         except Exception as e:
             log.warning("OTP check failed for %s: %s", k["email"], type(e).__name__)
             return "err", None
