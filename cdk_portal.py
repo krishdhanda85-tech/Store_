@@ -502,7 +502,7 @@ def home():
         n_new = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE status='new'").fetchone()[0]
         n_act = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE status='used' AND expires_at>?", (now,)).fetchone()[0]
         mails = [dict(m, blocked=get_setting(c, f"cdk_mail_blocked_{m['id']}", ""))
-                 for m in c.execute("SELECT id,email FROM otp_mails ORDER BY email").fetchall()]
+                 for m in c.execute("SELECT id, CASE WHEN COALESCE(login_email,'')<>'' THEN email || ' (login: ' || login_email || ')' ELSE email END AS email FROM otp_mails ORDER BY email").fetchall()]
         return web.render_str(ADMIN, profiles=profiles, keys=keys, redeems=redeems, f=flt, new_keys=new_keys, mails=mails,
                               n_new=n_new, n_act=n_act, free_slots=free_slots,
                               slots=DEFAULT_SLOTS, days=DEFAULT_DAYS, otp_limit=otp_limit(c), cfg=cfg)
