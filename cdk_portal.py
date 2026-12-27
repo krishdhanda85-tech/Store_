@@ -299,6 +299,100 @@ ADMIN = r"""{% extends 'base.html' %}{% block body %}
 <div class="card" style="text-align:center;padding:10px"><div class="muted">Free slots</div><b style="font-size:20px">{{ free_slots }}</b></div>
 </div>
 
+<div class="card"><h3>+ Add profile</h3>
+{% if not mails %}<p class="muted">First add a mail in <b>Netflix OTP</b> page.</p>{% else %}
+<form method="post" id="af"><input type="hidden" name="action" value="add_many">
+<label>1. Mail</label><select name="mail_id" id="am">{% for m in mails %}<option value="{{ m.id }}">{{ m.email }}</option>{% endfor %}</select>
+<label>2. Tick profiles and type PIN</label>
+{% for i in range(1,6) %}<div class="ar" data-n="{{ i }}" style="display:flex;gap:10px;align-items:center">
+<label style="display:flex;gap:8px;align-items:center;min-width:110px"><input type="checkbox" name="p{{ i }}" value="1" style="width:24px;height:24px"> P{{ i }} <small></small></label>
+<input name="pin{{ i }}" placeholder="PIN" inputmode="numeric"></div>{% endfor %}
+<button type="submit" class="green">Add selected</button></form>{% endif %}</div>
+<script>
+(function(){var m=document.getElementById('am');if(!m)return;
+var have=[{% for p in profiles %}"{{ p.mail_id }}|{{ p.profile|lower|replace(' ','') }}",{% endfor %}];
+function run(){document.querySelectorAll('.ar').forEach(function(r){var used=have.indexOf(m.value+'|profile'+r.dataset.n)>-1;
+r.querySelectorAll('input').forEach(function(x){x.disabled=used;if(used)x.checked=false;});r.querySelector('small').textContent=used?'(added)':'';});}
+m.addEventListener('change',run);run();
+document.querySelectorAll('.ar').forEach(function(r){var i=r.querySelector('input[name^=pin]'),c=r.querySelector('input[type=checkbox]');i.addEventListener('input',function(){c.checked=!!i.value;});});})();
+</script>
+
+<style>
+.pm summary{cursor:pointer;list-style:none;padding:10px 0}.pm>summary{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;overflow-wrap:anywhere}
+.grid5{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:8px 0}
+.grid5 .box{margin:0;padding:10px 2px;min-height:58px;font-weight:700;overflow:hidden}.box small{display:block;font-size:10px}
+.grid5 .box.free{background:var(--accent);border-color:var(--accent);color:var(--surface)}.grid5 .box.full{background:var(--grey);border-color:var(--line2);color:var(--greyink)}
+.grid5 .box.off{background:transparent;border:1px dashed var(--line2);color:var(--muted)}.grid5 .box.sel{outline:3px solid var(--ink)}
+.pm,.seat summary{font-size:17px}.pm button,#pq,#pv,#af input,#af select{font-size:17px;min-height:46px}
+.seat{border:1px solid var(--line2);border-radius:12px;padding:0 12px;margin:6px 0}.seat.free{border:2px solid var(--accent);background:var(--accent-soft)}
+.seat form{display:flex;gap:6px;align-items:center;margin:4px 0}.seat form.in{display:inline-flex}.seat form button{width:auto}
+</style>
+<div class="card"><h3>Profiles</h3>
+<label>View</label><select id="pv"><option value="1">1. Mail folders</option><option value="2">2. Bade cards</option><option value="3">3. Choti list</option><option value="4" selected>4. Seat map</option><option value="5">5. Mail tabs</option><option value="6">6. Expiry wise</option><option value="7">7. Search pehle</option><option value="8">8. Aasan home</option><option value="9">9. Light clean</option><option value="10">10. Teen columns</option><option value="11">11. Progress bars</option><option value="12">12. Chat style</option><option value="13">13. App bottom bar</option><option value="14">14. Neon slots</option></select>
+<input id="pq" type="search" placeholder="Search: buyer, mail, profile, PIN" autocomplete="off">
+<p><label style="display:flex;gap:8px;align-items:center"><input id="pf" type="checkbox" style="width:auto"> Show only free profiles</label></p>
+<div hidden>
+{% for mail, list in profiles|groupby('email') %}
+<div class="pm"><div style="overflow-wrap:anywhere;margin-top:14px"><b>{{ mail or '(mail removed)' }}</b></div>
+{% if list[0].inbox and list[0].inbox != mail %}<div class="muted">inbox: {{ list[0].inbox }}</div>{% endif %}
+<div class="grid5">{% for p in list %}<button type="button" class="box {{ 'off' if not p.active else ('full' if p.used >= p.cap else 'free') }}" data-id="{{ p.id }}">{{ p.profile|replace('Profile ','P') }}<small>{{ 'OFF' if not p.active else ('BUSY' if p.used >= p.cap else 'FREE') }}</small></button>{% endfor %}</div>
+{% for p in list %}
+<details id="s{{ p.id }}" hidden class="seat {{ 'free' if p.active and p.used < p.cap }}" data-mail="{{ mail }}" data-name="{{ p.profile }}" data-pin="{{ p.passcode or '-' }}" data-state="{{ 'off' if not p.active else ('full' if p.used >= p.cap else 'free') }}" data-buyers="{{ p.buyers|join(', ') }}" data-till="{{ p.next_free }}" data-q="{{ (mail ~ ' ' ~ p.profile ~ ' ' ~ p.passcode ~ ' ' ~ p.buyers|join(' '))|lower }}">
+<summary><b>{{ p.profile }}</b> &middot; PIN {{ p.passcode or '-' }} &middot; <b>{{ 'OFF' if not p.active else ('FULL' if p.used >= p.cap else 'FREE') }}</b> {{ p.used }}/{{ p.cap }}
+{% for x in p.buyers %}<div class="muted">{{ x }}</div>{% endfor %}</summary>
+{% if p.next_free %}<div class="muted">Next free: {{ p.next_free }}</div>{% endif %}
+<p><button type="button" class="sm" onclick="navigator.clipboard&&navigator.clipboard.writeText('CDK:30@{{ p.id }}');this.textContent='Copied'">Copy stock line CDK:30@{{ p.id }}</button></p>
+<label>Max buyers</label><form method="post"><input type="hidden" name="action" value="set_slots"><input type="hidden" name="id" value="{{ p.id }}"><input name="slots" type="number" min="1" value="{{ p.slots }}"><button class="sm">Save</button></form>
+<label>Don't give to (Telegram IDs)</label><form method="post"><input type="hidden" name="action" value="set_blocked"><input type="hidden" name="id" value="{{ p.id }}"><input name="blocked_ids" value="{{ p.blocked_ids or '' }}" placeholder="e.g. 12345, 67890"><button class="sm">Save</button></form>
+<p><form class="in" method="post"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="{{ p.id }}"><button class="sm">{{ 'Turn off' if p.active else 'Turn on' }}</button></form>
+<form class="in" method="post" onsubmit="return confirm('Delete profile? Its keys stay but lose the profile.')"><input type="hidden" name="action" value="del_profile"><input type="hidden" name="id" value="{{ p.id }}"><button class="sm red">Delete</button></form></p>
+</details>{% endfor %}</div>
+{% else %}<p class="muted">No profile yet.</p>{% endfor %}
+</div>
+<div id="pb"></div>
+<div id="sh" hidden style="position:fixed;inset:0;background:#000a;z-index:50;overflow:auto;padding:16px"><div class="card"><button type="button" id="sx">Close</button><div id="sc"></div></div></div>
+<script>
+(function(){var q=document.getElementById('pq'),f=document.getElementById('pf'),v=document.getElementById('pv'),out=document.getElementById('pb'),sh=document.getElementById('sh'),sc=document.getElementById('sc'),cur=null,home=null,tab=0;
+var all=[].slice.call(document.querySelectorAll('.seat')).map(function(e){var d=e.dataset;return{e:e,q:d.q,m:d.mail,n:d.name,pin:d.pin,s:d.state,b:d.buyers,till:d.till}});
+var C={free:'#0f766e',full:'#475569',off:'#7f1d1d'},W={free:'FREE',full:'BUSY',off:'OFF'};
+function el(t,txt,css,into){var x=document.createElement(t);if(txt)x.textContent=txt;if(css)x.style.cssText=css;(into||out).appendChild(x);return x}
+function close(){if(cur){home.appendChild(cur);cur=null}sh.hidden=true}
+function open(p){close();home=p.e.parentNode;cur=p.e;cur.hidden=false;cur.open=true;sc.appendChild(cur);sh.hidden=false}
+function item(p,txt,into,css,bg){var b=el('button',txt,'display:block;width:100%;text-align:left;white-space:pre-line;overflow-wrap:anywhere;font-size:17px;min-height:48px;background:'+(bg||C[p.s])+';color:#fff;'+(css||''),into);b.type='button';b.onclick=function(){open(p)};return b}
+function full(p){return p.n+' · PIN '+p.pin+' · '+W[p.s]+(p.b?'\n'+p.b:'')}
+function short(p){return p.n.replace('Profile ','P')+'\n'+W[p.s]}
+function head(t,into){return el('h4',t,'margin:14px 0 6px;overflow-wrap:anywhere',into)}
+function jump(t,sel){var b=el('button',t,'display:block;width:100%;min-height:80px;font-size:19px');b.type='button';b.onclick=function(){var x=document.querySelector(sel);if(x)x.scrollIntoView()}}
+function groups(L){var g={};L.forEach(function(p){(g[p.m]=g[p.m]||[]).push(p)});return g}
+function grid(n,into){return el('div','','display:grid;grid-template-columns:repeat('+n+',minmax(0,1fr));gap:6px',into)}
+function box(t){return el('div','','border-radius:16px;padding:10px;'+t)}
+function draw(){close();var k=+v.value,t=q.value.trim().toLowerCase(),L=all.filter(function(p){return p.q.indexOf(t)>-1&&(!f.checked||p.s==='free')});
+out.textContent='';out.style.cssText='';var g=groups(L),M=Object.keys(g);
+function byMail(fn){M.forEach(function(m){fn(m,g[m])})}
+function free(a){return a.filter(function(p){return p.s==='free'}).length}
+if(k===1)byMail(function(m,a){var d=el('details');d.open=!!t;el('summary',m+' ('+free(a)+' free)','padding:12px 0;font-size:17px',d);a.forEach(function(p){item(p,full(p),d)})});
+else if(k===2)L.forEach(function(p){item(p,p.m+'\n'+full(p),out,'padding:18px;margin:10px 0;border-radius:18px')});
+else if(k===3)byMail(function(m,a){head(m);a.forEach(function(p){item(p,p.n+' · '+(p.b||W[p.s]),out,'margin:2px 0;font-size:14px;min-height:40px')})});
+else if(k===4)byMail(function(m,a){head(m);var r=grid(5);a.forEach(function(p){item(p,short(p),r,'text-align:center;padding:8px 2px;font-size:14px')})});
+else if(k===5){if(tab>=M.length)tab=0;var r=el('div','','display:flex;gap:6px;overflow-x:auto');M.forEach(function(m,i){var b=el('button',m.split('@')[0],'width:auto;white-space:nowrap;opacity:'+(i===tab?1:.5),r);b.type='button';b.onclick=function(){tab=i;draw()}});if(M.length){head(M[tab]);g[M[tab]].forEach(function(p){item(p,full(p))})}}
+else if(k===6){head('Busy (jo pehle khatam, wo upar)');L.filter(function(p){return p.till}).sort(function(a,b){return a.till<b.till?-1:1}).forEach(function(p){item(p,p.till+' · '+p.n+'\n'+p.m+'\n'+p.b)});head('Free');L.filter(function(p){return p.s==='free'}).forEach(function(p){item(p,p.n+' · '+p.m)})}
+else if(k===7){if(!t){el('p','Upar search mein buyer, mail ya PIN likho.','font-size:19px');return}L.forEach(function(p){item(p,p.m+'\n'+full(p))})}
+else if(k===8){jump('Free profiles: '+free(L),'#pb');out.lastChild.onclick=function(){f.checked=true;v.value=4;save();draw()};jump('Key banao','input[name=count]');jump('Profile jodo','#af');jump('Settings','input[name=otp_limit]')}
+else if(k===9){out.style.cssText='background:#f6f8fb;color:#172033;padding:10px;border-radius:16px';byMail(function(m,a){head(m);a.forEach(function(p){item(p,full(p),out,'margin:8px 0;color:#172033;border:1px solid #cbd5e1;border-left:8px solid '+C[p.s],'#fff')})})}
+else if(k===10){var r=grid(3);['free','full','off'].forEach(function(s){var c=el('div','','',r);head(W[s],c);L.filter(function(p){return p.s===s}).forEach(function(p){item(p,p.n.replace('Profile ','P')+'\n'+p.m.split('@')[0],c,'margin:4px 0;padding:8px 4px;font-size:13px')})})}
+else if(k===11)byMail(function(m,a){var used=a.length-free(a),c=box('border:1px solid #8886;margin:10px 0');el('b',m+' · '+free(a)+' free','overflow-wrap:anywhere',c);var bar=el('div','','height:14px;background:#8884;border-radius:8px;margin:8px 0',c);el('div','','height:14px;border-radius:8px;background:#0f766e;width:'+used/a.length*100+'%',bar);var r=grid(5,c);a.forEach(function(p){item(p,p.n.replace('Profile ','P'),r,'text-align:center;padding:6px 2px')})});
+else if(k===12){out.style.cssText='background:#0b141a;color:#e9edef;padding:10px;border-radius:16px';L.forEach(function(p){item(p,p.m+'\n'+full(p),out,'width:85%;margin:8px 0;border-radius:16px 16px 16px 2px;border-left:6px solid '+C[p.s],'#1f2c34')})}
+else if(k===13){var c=box('background:#4338ca;color:#fff;font-size:24px');c.textContent=free(L)+' profiles free';L.forEach(function(p){item(p,p.m+'\n'+full(p),out,'margin:8px 0')});var n=el('div','','position:sticky;bottom:0;display:flex;gap:4px;background:var(--surface);padding:6px');[['Top','#pq'],['Add','#af'],['Keys','input[name=count]']].forEach(function(x){var b=el('button',x[0],'',n);b.type='button';b.onclick=function(){var e=document.querySelector(x[1]);if(e)e.scrollIntoView()}})}
+else{out.style.cssText='background:#000;color:#d4f54a;padding:10px;border-radius:16px';var r=grid(2);L.forEach(function(p){item(p,p.n+'\n'+W[p.s]+'\n'+p.m.split('@')[0],r,'min-height:100px;border:1px solid #323724;color:'+(p.s==='free'?'#111':'#eee'),p.s==='free'?'#d4f54a':'#181b12')})}
+if(!L.length)el('p','Kuch nahi mila.')}
+function save(){try{localStorage.setItem('cdkview2',v.value)}catch(e){}}
+try{v.value=localStorage.getItem('cdkview2')||'4'}catch(e){}
+if(!v.value)v.value='4';
+document.getElementById('sx').onclick=close;v.onchange=function(){save();draw()};q.oninput=draw;f.onchange=draw;draw()})();
+</script>
+</div>
+
+
 <div class="card"><h3>Settings</h3>
 <form method="post"><input type="hidden" name="action" value="save_settings">
 <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="one" value="1" style="width:auto" {{ 'checked' if cfg.one }}> One buyer per profile (hard rule - a profile never gets a 2nd active buyer)</label>
@@ -306,33 +400,9 @@ ADMIN = r"""{% extends 'base.html' %}{% block body %}
 <label>Test user IDs <span class="hint">Telegram IDs, comma separated - their orders do not count in profit / revenue</span></label><input name="test_ids" value="{{ cfg.test_ids }}" placeholder="e.g. 123456789">
 <button type="submit" class="green">Save settings</button></form></div>
 
-<div class="card"><h3>Profiles</h3><div class="scroll"><table>
-<tr><th>Mail</th><th>Profile</th><th>PIN</th><th>Buyers now</th><th>Max buyers</th><th>Don't give to <span class="hint">Telegram IDs</span></th><th>Next free</th><th>Stock line <span class="hint">1 key for this profile</span></th><th></th></tr>
-{% for p in profiles %}<tr>
-<td>{{ p.email }}</td><td>{{ p.profile }}{% if not p.active %} <span class="muted">(off)</span>{% endif %}</td><td>{{ p.passcode or '-' }}</td>
-<td><b>{{ p.used }}/{{ p.cap }}</b>{% for b in p.buyers %}<div class="muted" style="font-size:12px">{{ b }}</div>{% endfor %}</td>
-<td><form method="post" style="display:flex;gap:4px"><input type="hidden" name="action" value="set_slots"><input type="hidden" name="id" value="{{ p.id }}"><input name="slots" type="number" min="1" value="{{ p.slots }}" style="width:70px"><button class="sm">Save</button></form></td>
-<td><form method="post" style="display:flex;gap:4px"><input type="hidden" name="action" value="set_blocked"><input type="hidden" name="id" value="{{ p.id }}"><input name="blocked_ids" value="{{ p.blocked_ids or '' }}" placeholder="e.g. 12345, 67890" style="min-width:150px"><button class="sm">Save</button></form></td>
-<td>{{ p.next_free or '-' }}</td>
-<td><code onclick="navigator.clipboard&&navigator.clipboard.writeText(this.textContent)" title="tap to copy">CDK:30@{{ p.id }}</code></td>
-<td style="white-space:nowrap">
-<form method="post" style="display:inline"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="{{ p.id }}"><button class="sm">{{ 'Off' if p.active else 'On' }}</button></form>
-<form method="post" style="display:inline" onsubmit="return confirm('Delete profile? Its keys stay but lose the profile.')"><input type="hidden" name="action" value="del_profile"><input type="hidden" name="id" value="{{ p.id }}"><button class="sm red">Delete</button></form>
-</td></tr>{% else %}<tr><td colspan="9">No profile yet.</td></tr>{% endfor %}
-</table></div></div>
-
 <div class="card"><h3>Mail-wise "Don't give to" <span class="hint">all profiles of that mail</span></h3>
 <p class="muted">Telegram IDs added here will never get ANY profile of that mail (redeemer or purchaser). Already redeemed keys are not changed.</p>
 {% for m in mails %}<form method="post" style="display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap"><input type="hidden" name="action" value="set_mail_blocked"><input type="hidden" name="mail_id" value="{{ m.id }}"><span style="min-width:180px">{{ m.email }}</span><input name="blocked_ids" value="{{ m.blocked or '' }}" placeholder="e.g. 12345, 67890" style="min-width:160px;flex:1"><button class="sm">Save</button></form>{% else %}<p class="muted">No mails yet.</p>{% endfor %}</div>
-
-<div class="card"><h3>Add profile</h3>
-{% if not mails %}<p class="muted">First add a mail in <b>Netflix OTP</b> page.</p>{% else %}
-<form method="post"><input type="hidden" name="action" value="add_profile">
-<label>Mail</label><select name="mail_id">{% for m in mails %}<option value="{{ m.id }}">{{ m.email }}</option>{% endfor %}</select>
-<label>Profile name</label><input name="profile" placeholder="Profile 3" required>
-<label>Passcode / PIN <span class="hint">optional</span></label><input name="passcode">
-<label>Buyers at one time</label><input name="slots" type="number" min="1" value="{{ slots }}">
-<button type="submit" class="green">Add</button></form>{% endif %}</div>
 
 <div class="card"><h3>Generate keys</h3>
 <form method="post"><input type="hidden" name="action" value="gen">
@@ -389,7 +459,16 @@ def home():
             f = request.form
             act = f.get("action")
             try:
-                if act == "add_profile":
+                if act == "add_many":
+                    mid = int(f["mail_id"]); n = 0
+                    for i in range(1, 6):
+                        name = f"Profile {i}"
+                        if f.get(f"p{i}") and not c.execute("SELECT 1 FROM cdk_profiles WHERE mail_id=? AND profile=?", (mid, name)).fetchone():
+                            c.execute("INSERT INTO cdk_profiles(mail_id,profile,passcode,slots,created_at) VALUES(?,?,?,?,?)",
+                                      (mid, name, f.get(f"pin{i}", "").strip()[:40], DEFAULT_SLOTS, _now()))
+                            n += 1
+                    c.commit(); flash(f"{n} profile(s) added." if n else "Tick at least one new profile.")
+                elif act == "add_profile":
                     c.execute("INSERT INTO cdk_profiles(mail_id,profile,passcode,slots,created_at) VALUES(?,?,?,?,?)",
                               (int(f["mail_id"]), f.get("profile", "").strip()[:60], f.get("passcode", "").strip()[:40],
                                max(1, int(f.get("slots") or DEFAULT_SLOTS)), _now()))
@@ -462,8 +541,8 @@ def home():
 
         now = _now()
         profiles = []
-        for p in c.execute("""SELECT p.*, m.email FROM cdk_profiles p LEFT JOIN otp_mails m ON m.id=p.mail_id
-                              ORDER BY p.id""").fetchall():
+        for p in c.execute("""SELECT p.*, COALESCE(NULLIF(m.login_email,''), m.email) AS email, m.email AS inbox FROM cdk_profiles p LEFT JOIN otp_mails m ON m.id=p.mail_id
+                              ORDER BY COALESCE(NULLIF(m.login_email,''), m.email), p.profile, p.id""").fetchall():
             d = dict(p)
             act = c.execute("""SELECT expires_at, tg_name, tg_id FROM cdk_keys WHERE profile_id=? AND status='used'
                                AND expires_at>? ORDER BY expires_at""", (p["id"], now)).fetchall()
@@ -477,7 +556,7 @@ def home():
                "one": one_per_profile(c)}
 
         flt = request.args.get("f", "all")
-        rows = c.execute("""SELECT k.*, p.profile, m.email, pp.profile AS pin_name FROM cdk_keys k
+        rows = c.execute("""SELECT k.*, p.profile, COALESCE(NULLIF(m.login_email,''), m.email) AS email, pp.profile AS pin_name FROM cdk_keys k
                             LEFT JOIN cdk_profiles p ON p.id=k.profile_id LEFT JOIN otp_mails m ON m.id=p.mail_id
                             LEFT JOIN cdk_profiles pp ON pp.id=k.pin_profile_id
                             ORDER BY k.id DESC LIMIT 400""").fetchall()
@@ -493,7 +572,7 @@ def home():
                     (flt == "used" and d["state"] == "active"):
                 keys.append(d)
         redeems = []
-        for r in c.execute("""SELECT k.*, p.profile, m.email FROM cdk_keys k
+        for r in c.execute("""SELECT k.*, p.profile, COALESCE(NULLIF(m.login_email,''), m.email) AS email FROM cdk_keys k
                               LEFT JOIN cdk_profiles p ON p.id=k.profile_id LEFT JOIN otp_mails m ON m.id=p.mail_id
                               WHERE k.redeemed_at IS NOT NULL ORDER BY k.redeemed_at DESC LIMIT 30""").fetchall():
             d = dict(r)
@@ -502,7 +581,7 @@ def home():
         n_new = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE status='new'").fetchone()[0]
         n_act = c.execute("SELECT COUNT(*) FROM cdk_keys WHERE status='used' AND expires_at>?", (now,)).fetchone()[0]
         mails = [dict(m, blocked=get_setting(c, f"cdk_mail_blocked_{m['id']}", ""))
-                 for m in c.execute("SELECT id, CASE WHEN COALESCE(login_email,'')<>'' THEN email || ' (login: ' || login_email || ')' ELSE email END AS email FROM otp_mails ORDER BY email").fetchall()]
+                 for m in c.execute("SELECT id, CASE WHEN COALESCE(login_email,'') NOT IN ('', email) THEN login_email || ' (inbox: ' || email || ')' ELSE email END AS email FROM otp_mails ORDER BY COALESCE(NULLIF(login_email,''), email)").fetchall()]
         return web.render_str(ADMIN, profiles=profiles, keys=keys, redeems=redeems, f=flt, new_keys=new_keys, mails=mails,
                               n_new=n_new, n_act=n_act, free_slots=free_slots,
                               slots=DEFAULT_SLOTS, days=DEFAULT_DAYS, otp_limit=otp_limit(c), cfg=cfg)
